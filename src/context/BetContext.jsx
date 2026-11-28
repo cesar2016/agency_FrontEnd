@@ -221,11 +221,16 @@ export function BetProvider({ children }) {
     [selectedByDraw]
   );
 
-  const submitBet = async () => {
-    const orderedDrawIds = [
-      ...draws.filter((d) => selectedDraws.includes(d.id)).map((d) => d.id),
-      ...selectedDraws.filter((id) => !draws.some((d) => d.id === id)),
-    ];
+  const submitBet = async (customOrderedDrawIds = null) => {
+    const orderedDrawIds = Array.isArray(customOrderedDrawIds) && customOrderedDrawIds.length > 0
+      ? [
+          ...customOrderedDrawIds.filter((id) => selectedDraws.includes(id)),
+          ...selectedDraws.filter((id) => !customOrderedDrawIds.includes(id)),
+        ]
+      : [
+          ...draws.filter((d) => selectedDraws.includes(d.id)).map((d) => d.id),
+          ...selectedDraws.filter((id) => !draws.some((d) => d.id === id)),
+        ];
     const payload = {
       selections: orderedDrawIds.map((drawId) => ({
         draw_id: drawId,

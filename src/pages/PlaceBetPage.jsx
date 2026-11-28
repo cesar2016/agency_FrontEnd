@@ -1,11 +1,18 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { useBet } from '../context/BetContext';
-import { FiPlus, FiCheck, FiX, FiArrowLeft, FiTrash2, FiChevronDown, FiChevronUp, FiEye, FiArrowDown, FiAlertTriangle, FiShare2, FiImage, FiDownload } from 'react-icons/fi';
+import { FiPlus, FiCheck, FiX, FiArrowLeft, FiTrash2, FiChevronDown, FiChevronUp, FiEye, FiArrowDown, FiAlertTriangle, FiShare2, FiImage, FiDownload, FiLock, FiRefreshCw } from 'react-icons/fi';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { generateTicketImageBlob } from '../utils/ticketImage';
+import { isTucumanDirectUser } from '../utils/tucumanDirectUser';
+
+function todayLabel() {
+  const dias = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+  const d = new Date();
+  return `${dias[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
+}
 
 function Accordion({ title, count, open, onToggle, children }) {
   return (
@@ -27,20 +34,114 @@ function fmt(n) {
 }
 
 export default function PlaceBetPage() {
-  const { selectedByDraw, selectedDraws, lotteries, draws, cart, extractStatus, addToCart, removeFromCart, clearCart, submitBet, totalMultiplier, lotteryCountForDraw, consumeCopiedBet, copiedBet } = useBet();
+  const { selectedByDraw, selectedDraws, lotteries, draws, cart, extractStatus, addToCart, removeFromCart, clearCart, submitBet, totalMultiplier, lotteryCountForDraw, consumeCopiedBet, copiedBet, toggleLotteryInDraw, clearSelection, fetchLotteries, fetchDraws } = useBet();
   const { user } = useAuth();
   const roles = Array.isArray(user?.roles) ? user.roles : [];
   const isSuperAdmin = roles.includes('super_admin');
+  const isTucumanDirect = isTucumanDirectUser(user);
+  const isTucOriginal = user?.schedule_preferences?.tucuman_scheme === 'original';
   const navigate = useNavigate();
   const copiedBetRef = useRef(null);
 
   const [result, setResult] = useState(null);
+  const [loadingDirect, setLoadingDirect] = useState(
+    () => isTucumanDirect && (lotteries.length === 0 || draws.length === 0)
+  );
+  const [now, setNow] = useState(() => new Date());
+
+  // Actualizar reloj cada 30s para reflejar cierres de horarios en vivo
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 30_000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Usuario directo de Tucumán: cargar loterías, sorteos y estado de extractos al entrar a /bet
+  useEffect(() => {
+    if (!isTucumanDirect) return;
+    let active = true;
+    Promise.all([fetchLotteries(), fetchDraws()]).finally(() => {
+      if (active) setLoadingDirect(false);
+    });
+    return () => { active = false; };
+  }, [isTucumanDirect, fetchLotteries, fetchDraws]);
 
   useEffect(() => {
-    if (!result && selectedDraws.length === 0) {
+    if (!isTucumanDirect && !result && selectedDraws.length === 0) {
       navigate('/', { replace: true });
     }
-  }, [result, selectedDraws, navigate]);
+  }, [isTucumanDirect, result, selectedDraws, navigate]);
+
+  const hiddenScheduleSet = useMemo(() => {
+    const list = Array.isArray(user?.schedule_preferences?.hidden_schedule_ids)
+      ? user.schedule_preferences.hidden_schedule_ids
+      : [];
+    return new Set(list.map(Number));
+  }, [user?.schedule_preferences]);
+
+  const tucLottery = useMemo(
+    () => lotteries.find((l) => l.initials === 'TUC') || null,
+    [lotteries]
+  );
+
+  // Garantizar que el usuario directo de Tucumán solo opere con TUC (ej. si cambió de cuenta en la misma pestaña)
+  useEffect(() => {
+    if (!isTucumanDirect || !tucLottery) return;
+    const hasForeignLottery = Object.values(selectedByDraw).some((ids) =>
+      ids.some((id) => id !== tucLottery.id)
+    );
+    if (hasForeignLottery) {
+      clearSelection();
+    }
+  }, [isTucumanDirect, tucLottery, selectedByDraw, clearSelection]);
+
+  const tucumanSchedules = useMemo(() => {
+    if (!tucLottery) return [];
+    const byDraw = new Map();
+    for (const s of tucLottery.schedules || []) {
+      if (!s?.draw_id) continue;
+      if (hiddenScheduleSet.has(Number(s.id))) continue;
+      const prev = byDraw.get(s.draw_id);
+      if (!prev || (s.draw_time || '') > (prev.draw_time || '')) {
+        byDraw.set(s.draw_id, s);
+      }
+    }
+    return Array.from(byDraw.values())
+      .map((s) => {
+        const drawObj = draws.find((d) => d.id === s.draw_id);
+        return {
+          scheduleId: s.id,
+          drawId: s.draw_id,
+          drawName: drawObj?.name || s.draw_name || '',
+          drawTime: s.draw_time || '',
+          closingTime: s.closing_time || '',
+        };
+      })
+      .sort((a, b) => a.drawTime.localeCompare(b.drawTime));
+  }, [tucLottery, draws, hiddenScheduleSet]);
+
+  const orderedSelectedDraws = useMemo(() => {
+    if (isTucumanDirect) {
+      const byId = new Map(draws.map((d) => [d.id, d]));
+      const ordered = [];
+      const seen = new Set();
+      for (const s of tucumanSchedules) {
+        if (selectedDraws.includes(s.drawId)) {
+          const d = byId.get(s.drawId) || { id: s.drawId, name: s.drawName };
+          ordered.push({ ...d, drawTime: s.drawTime });
+          seen.add(s.drawId);
+        }
+      }
+      for (const drawId of selectedDraws) {
+        if (!seen.has(drawId)) {
+          const d = byId.get(drawId);
+          if (d) ordered.push(d);
+        }
+      }
+      return ordered;
+    }
+    return draws.filter((d) => selectedDraws.includes(d.id));
+  }, [isTucumanDirect, draws, tucumanSchedules, selectedDraws]);
+
 
   // Auto-populate cart from copied bet
   useEffect(() => {
@@ -168,7 +269,7 @@ export default function PlaceBetPage() {
     return matching.reduce((a, s) => (!a || s.draw_time > a.draw_time ? s : a));
   };
 
-  const isClosedFor = (drawId, lotteryId) => {
+  const isClosedFor = (drawId, lotteryId, refNow = now) => {
     // 1. Verificar si el extracto ya fue cargado (al nivel que tenga algún número cargado)
     const drawStatus = extractStatus?.find(d => d.draw_id === drawId);
     if (drawStatus) {
@@ -180,25 +281,59 @@ export default function PlaceBetPage() {
 
     const sched = scheduleFor(drawId, lotteryId);
     if (!sched) return true;
-    const now = new Date();
-    
+
     let timeStr = sched.closing_time;
     let offsetMs = 0;
     if (isSuperAdmin && sched.draw_time) {
       timeStr = sched.draw_time;
       offsetMs = 60000;
     }
-    
+
     if (!timeStr) return true;
     const [h, m] = timeStr.split(':').map(Number);
-    const close = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);
-    return now > new Date(close.getTime() - offsetMs);
+    const close = new Date(refNow.getFullYear(), refNow.getMonth(), refNow.getDate(), h, m);
+    return refNow > new Date(close.getTime() - offsetMs);
   };
 
   const closedSelection = selectedDraws.find((drawId) =>
     (selectedByDraw[drawId] || []).some((lotId) => isClosedFor(drawId, lotId))
   );
   const hasClosedSelection = closedSelection !== undefined;
+
+  const tucumanItems = isTucumanDirect && tucLottery
+    ? tucumanSchedules.map((item) => {
+        const selected = (selectedByDraw[item.drawId] || []).includes(tucLottery.id);
+        const closed = isClosedFor(item.drawId, tucLottery.id, now);
+        return { ...item, selected, closed };
+      })
+    : [];
+  const openTucumanItems = tucumanItems.filter((item) => !item.closed);
+  const allOpenTucumanSelected =
+    openTucumanItems.length > 0 && openTucumanItems.every((item) => item.selected);
+  const selectedTucumanCount = tucumanItems.filter((item) => item.selected).length;
+
+  const handleToggleTucumanSchedule = (item) => {
+    if (!tucLottery) return;
+    // Permitir desmarcar un horario si cerró luego de seleccionarlo, pero nunca marcar uno cerrado.
+    if (item.closed && !item.selected) return;
+    toggleLotteryInDraw(item.drawId, tucLottery.id);
+    setError('');
+  };
+
+  const handleToggleAllTucuman = () => {
+    if (!tucLottery || openTucumanItems.length === 0) return;
+    if (allOpenTucumanSelected) {
+      openTucumanItems.forEach((item) => {
+        if (item.selected) toggleLotteryInDraw(item.drawId, tucLottery.id);
+      });
+    } else {
+      openTucumanItems.forEach((item) => {
+        if (!item.selected) toggleLotteryInDraw(item.drawId, tucLottery.id);
+      });
+    }
+    setError('');
+  };
+
 
   // Paraguay completa su grilla con:
   //   CAT La Previa  → posiciones 1 y 15-20 ("La Primera")
@@ -422,8 +557,18 @@ export default function PlaceBetPage() {
 
   const handleGenerate = async () => {
     if (submitting) return; // double-click edge case protection
-    if (hasClosedSelection) {
+    if (selectedDraws.length === 0) {
+      setError('Seleccioná al menos un horario de Tucumán para generar la boleta.');
+      setShowPreview(false);
+      return;
+    }
+    const submitNow = new Date();
+    const hasClosedNow = selectedDraws.some((drawId) =>
+      (selectedByDraw[drawId] || []).some((lotId) => isClosedFor(drawId, lotId, submitNow))
+    );
+    if (hasClosedNow) {
       setError('No se pueden registrar apuestas: el horario de cierre de uno o más sorteos pasó o sus resultados ya fueron cargados.');
+      setShowPreview(false);
       return;
     }
     for (const item of cart) {
@@ -451,7 +596,9 @@ export default function PlaceBetPage() {
     }
     setSubmitting(true);
     try {
-      const data = await submitBet();
+      const data = await submitBet(
+        isTucumanDirect ? orderedSelectedDraws.map((d) => d.id) : undefined
+      );
       setResult(data);
       setShowPreview(false);
     } catch (e) {
@@ -616,22 +763,127 @@ export default function PlaceBetPage() {
 
   return (
     <div className="max-w-2xl mx-auto space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <button onClick={() => navigate('/')} className="flex items-center gap-1 text-gray-400 hover:text-white transition text-sm shrink-0">
-          <FiArrowLeft size={16} /> Volver
-        </button>
-        <div className="text-right min-w-0">
-          <p className="text-white font-medium text-sm truncate">{drawNames}</p>
-          <p className="text-indigo-300 text-xs flex items-center justify-end gap-1.5 flex-wrap">
-            {allSelectedLotteryIds.length > 0 && (
-              <span className="bg-white text-gray-900 text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0">
-                {allSelectedLotteryIds.length} Lot
+      {isTucumanDirect ? (
+        <div className="bg-gray-800/40 backdrop-blur-sm border border-indigo-500/20 rounded-2xl p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="bg-indigo-600 text-white text-xs font-bold px-2.5 py-1 rounded-lg tracking-wide shrink-0">
+                TUC
               </span>
+              <div className="min-w-0">
+                <h2 className="text-white font-semibold text-sm leading-tight truncate">
+                  Lotería Tucumán — Horarios
+                </h2>
+                <p className="text-[11px] text-gray-400 capitalize">{todayLabel()}</p>
+              </div>
+            </div>
+            {!loadingDirect && openTucumanItems.length > 0 && (
+              <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-gray-900/60 border border-indigo-500/25 hover:border-indigo-400/50 text-xs font-medium text-indigo-200 cursor-pointer select-none transition">
+                <input
+                  type="checkbox"
+                  checked={allOpenTucumanSelected}
+                  onChange={handleToggleAllTucuman}
+                  className="h-4 w-4 rounded border-gray-500 bg-gray-800 text-indigo-500 accent-indigo-500 focus:ring-indigo-500"
+                />
+                <span>Todos</span>
+              </label>
             )}
-            <span className="truncate">{lotteryLabels}</span>
-          </p>
+          </div>
+
+          {loadingDirect ? (
+            <div className="flex items-center justify-center gap-2 py-5 text-sm text-gray-400">
+              <FiRefreshCw className="animate-spin text-indigo-400" size={18} />
+              <span>Cargando horarios de Tucumán...</span>
+            </div>
+          ) : !tucLottery || tucumanItems.length === 0 ? (
+            <p className="text-center text-xs text-gray-400 py-3">
+              Tucumán no tiene sorteos activos hoy.
+            </p>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {tucumanItems.map((item) => {
+                  const disabled = item.closed && !item.selected;
+                  return (
+                    <label
+                      key={item.drawId}
+                      className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border transition select-none ${
+                        item.closed && item.selected
+                          ? 'bg-red-500/15 border-red-500/50 text-red-200 cursor-pointer'
+                          : item.closed
+                          ? 'bg-gray-900/30 border-gray-800 text-gray-500 opacity-60 cursor-not-allowed'
+                          : item.selected
+                          ? 'bg-indigo-600/25 border-indigo-400/70 text-white cursor-pointer shadow-sm shadow-indigo-500/10'
+                          : 'bg-gray-900/50 border-gray-700/70 hover:border-indigo-500/40 text-gray-200 cursor-pointer'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={item.selected}
+                          disabled={disabled}
+                          onChange={() => handleToggleTucumanSchedule(item)}
+                          className="h-4 w-4 rounded border-gray-500 bg-gray-800 text-indigo-500 accent-indigo-500 focus:ring-indigo-500 shrink-0"
+                        />
+                        <span className="truncate text-sm">
+                          {item.drawTime && (
+                            <span className={`font-mono font-bold mr-1.5 ${item.closed && !item.selected ? 'text-gray-500' : 'text-indigo-300'}`}>
+                              {item.drawTime}
+                            </span>
+                          )}
+                          <span className="font-semibold">{item.drawName}</span>
+                        </span>
+                      </span>
+                      {item.closed ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-red-400 shrink-0">
+                          <FiLock size={11} /> Cerrado
+                        </span>
+                      ) : item.closingTime ? (
+                        <span className="text-[11px] text-gray-400 font-mono shrink-0">
+                          Cierre {item.closingTime}
+                        </span>
+                      ) : null}
+                    </label>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-xs pt-0.5">
+                {hasClosedSelection ? (
+                  <p className="text-amber-400">
+                    Uno o más horarios seleccionados ya cerraron. Desmarcalos para continuar.
+                  </p>
+                ) : selectedTucumanCount === 0 ? (
+                  <p className="text-gray-400">
+                    Seleccioná uno o más horarios para jugar en TUC.
+                  </p>
+                ) : (
+                  <p className="text-indigo-300 font-medium">
+                    Jugando en TUC · {selectedTucumanCount} {selectedTucumanCount === 1 ? 'horario' : 'horarios'}
+                  </p>
+                )}
+              </div>
+            </>
+          )}
         </div>
-      </div>
+      ) : (
+        <div className="flex items-center justify-between gap-2">
+          <button onClick={() => navigate('/')} className="flex items-center gap-1 text-gray-400 hover:text-white transition text-sm shrink-0">
+            <FiArrowLeft size={16} /> Volver
+          </button>
+          <div className="text-right min-w-0">
+            <p className="text-white font-medium text-sm truncate">{drawNames}</p>
+            <p className="text-indigo-300 text-xs flex items-center justify-end gap-1.5 flex-wrap">
+              {allSelectedLotteryIds.length > 0 && (
+                <span className="bg-white text-gray-900 text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0">
+                  {allSelectedLotteryIds.length} Lot
+                </span>
+              )}
+              <span className="truncate">{lotteryLabels}</span>
+            </p>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm px-4 py-2 rounded-lg">
@@ -963,12 +1215,12 @@ export default function PlaceBetPage() {
               <span>Sub total ({cart.length} jugadas)</span>
               <span>$ {fmt(subtotal)}</span>
             </div>
-            {draws.filter((d) => selectedDraws.includes(d.id)).map((draw) => {
+            {orderedSelectedDraws.map((draw) => {
               const n = lotteryCountForDraw(draw.id);
               if (n === 0) return null;
               return (
                 <div key={draw.id} className="flex justify-between text-gray-300">
-                  <span>{draw.name} × {n} Lot</span>
+                  <span>{isTucumanDirect && draw.drawTime ? `${draw.drawTime} ${draw.name}` : draw.name} × {n} Lot</span>
                   <span>$ {fmt(subtotal * n)}</span>
                 </div>
               );
@@ -977,9 +1229,26 @@ export default function PlaceBetPage() {
               <span>TOTAL</span>
               <span className="text-indigo-300">$ {fmt(total)}</span>
             </div>
+            {isTucumanDirect && selectedDraws.length === 0 && (
+              <p className="text-amber-400 text-xs pt-1">
+                Seleccioná al menos un horario de Tucumán arriba para generar la boleta.
+              </p>
+            )}
+            {isTucumanDirect && selectedDraws.length > 0 && hasClosedSelection && (
+              <p className="text-amber-400 text-xs pt-1">
+                Uno o más horarios seleccionados ya cerraron. Desmarcalos arriba para continuar.
+              </p>
+            )}
             <button
-              onClick={() => setShowPreview(true)}
-              className="mt-2 w-full flex items-center justify-center gap-2 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-medium py-2.5 rounded-lg text-sm transition shadow-lg shadow-indigo-500/20"
+              onClick={() => {
+                if (selectedDraws.length === 0) {
+                  setError('Seleccioná al menos un horario de Tucumán para generar la boleta.');
+                  return;
+                }
+                setShowPreview(true);
+              }}
+              disabled={isTucumanDirect && (selectedDraws.length === 0 || hasClosedSelection)}
+              className="mt-2 w-full flex items-center justify-center gap-2 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-medium py-2.5 rounded-lg text-sm transition shadow-lg shadow-indigo-500/20"
             >
               <FiEye size={16} /> Vista previa de Boleta
             </button>
@@ -995,14 +1264,18 @@ export default function PlaceBetPage() {
               <p className="text-white font-bold font-mono text-xs mt-1">BOLETA</p>
             </div>
             <div className="p-4 font-mono text-xs space-y-3 text-gray-200">
-              {draws.filter((d) => selectedDraws.includes(d.id)).map((draw) => {
+              {orderedSelectedDraws.map((draw) => {
                 const lotIds = selectedByDraw[draw.id] || [];
                 if (lotIds.length === 0) return null;
                 const lotInitials = lotIds
                   .map((id) => {
                     const l = lotteries.find((l) => l.id === id);
                     if (l) {
-                      if (draw.name === 'Vespertina' && ['CAT', 'SGO', 'TUC', 'LRT'].includes(l.initials)) {
+                      if (
+                        draw.name === 'Vespertina' &&
+                        ['CAT', 'SGO', 'TUC', 'LRT'].includes(l.initials) &&
+                        !(l.initials === 'TUC' && isTucOriginal)
+                      ) {
                         return `${l.initials} Tardecita`;
                       }
                       return l.initials;
@@ -1016,7 +1289,9 @@ export default function PlaceBetPage() {
                 const redBase = redItems.reduce((acc, r) => acc + Number(r.amount || 0), 0);
                 return (
                   <div key={draw.id}>
-                    <p className="text-center text-white font-bold text-sm mb-1">{draw.name}</p>
+                    <p className="text-center text-white font-bold text-sm mb-1">
+                      {isTucumanDirect && draw.drawTime ? `${draw.drawTime} ${draw.name}` : draw.name}
+                    </p>
                     <p className="text-center text-indigo-300 font-bold mb-2 flex items-center justify-center gap-1.5 flex-wrap">
                       <span className="bg-white text-gray-900 text-[10px] font-bold px-2 py-0.5 rounded-full">
                         {n} Lot
@@ -1106,7 +1381,7 @@ export default function PlaceBetPage() {
                   </button>
                   <button
                     onClick={handleGenerate}
-                    disabled={hasClosedSelection || submitting}
+                    disabled={hasClosedSelection || selectedDraws.length === 0 || submitting}
                     className="flex-1 flex items-center justify-center gap-2 bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-500 hover:to-emerald-500 disabled:opacity-50 text-white font-medium py-2.5 rounded-lg text-sm transition shadow-lg shadow-green-500/20"
                   >
                     {submitting ? (
@@ -1176,7 +1451,16 @@ export default function PlaceBetPage() {
                 Descargar PDF
               </button>
               <button
-                onClick={() => { setResult(null); clearCart(); navigate('/'); }}
+                onClick={() => {
+                  setResult(null);
+                  clearCart();
+                  if (isTucumanDirect) {
+                    clearSelection();
+                    Promise.all([fetchLotteries(), fetchDraws()]).catch(() => {});
+                  } else {
+                    navigate('/');
+                  }
+                }}
                 disabled={actionLoading}
                 className="flex items-center justify-center gap-2 bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 disabled:opacity-50 text-gray-200 font-medium py-2 rounded-lg text-sm transition"
               >

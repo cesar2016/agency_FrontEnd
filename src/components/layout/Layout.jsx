@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Outlet, Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { isTucumanDirectUser } from '../../utils/tucumanDirectUser';
 import { FiLogOut, FiDollarSign, FiTrendingUp, FiHome, FiCheckCircle, FiMenu, FiX, FiList, FiGrid, FiChevronDown, FiUsers, FiPercent, FiAlertTriangle, FiShield } from 'react-icons/fi';
 
 const SCRAPER_LINKS = [
@@ -18,6 +19,7 @@ export default function Layout() {
   const isAdmin = roles.some((r) => ['admin', 'super_admin'].includes(r));
   const isSuperAdmin = roles.includes('super_admin');
   const isPasador = roles.includes('usuario') && !isAdmin;
+  const homePath = isTucumanDirectUser(user) ? '/bet' : '/';
   const [menuOpen, setMenuOpen] = useState(false);
   const [scraperOpen, setScraperOpen] = useState(false);
   const scraperRef = useRef(null);
@@ -39,7 +41,7 @@ export default function Layout() {
   };
 
   const links = [
-    { to: '/', label: 'Apuestas', icon: FiHome },
+    { to: homePath, label: 'Apuestas', icon: FiHome },
     { to: '/dashboard', label: 'Dashboard', icon: FiTrendingUp },
     { to: '/extracts/scrape', label: 'Extractos', icon: FiList },
     { to: '/aciertos', label: 'Aciertos', icon: FiCheckCircle },
@@ -80,7 +82,7 @@ export default function Layout() {
           <button onClick={() => setMenuOpen(!menuOpen)} className="md:hidden text-gray-300 hover:text-white transition p-1 -ml-1">
             {menuOpen ? <FiX size={22} /> : <FiMenu size={22} />}
           </button>
-          <Link to="/" className="flex items-center gap-2">
+          <Link to={homePath} className="flex items-center gap-2">
             <img src="/logo.png" alt="Agencia" className="h-8 w-auto" />
             <span className="text-xl font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent">
               AGENCIA

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { isTucumanDirectUser } from '../utils/tucumanDirectUser';
 
 export default function LoginPage() {
   const [searchParams] = useSearchParams();
@@ -30,8 +31,8 @@ export default function LoginPage() {
     setError('');
     const loginIdentifier = isPresetUser ? presetUser : email;
     try {
-      await login(loginIdentifier, password);
-      navigate('/');
+      const data = await login(loginIdentifier, password);
+      navigate(isTucumanDirectUser(data?.user) ? '/bet' : '/', { replace: true });
     } catch {
       setError('Credenciales incorrectas');
     }

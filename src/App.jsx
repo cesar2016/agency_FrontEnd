@@ -18,14 +18,25 @@ import LimitsPage from './pages/LimitsPage';
 import SuperPanelPage from './pages/SuperPanelPage';
 import Layout from './components/layout/Layout';
 import TermsModal from './components/TermsModal';
+import { isTucumanDirectUser } from './utils/tucumanDirectUser';
 
 function ProtectedRoute({ children, roles }) {
   const { user, loading } = useAuth();
   if (loading) return <div className="flex items-center justify-center min-h-screen text-white">Cargando...</div>;
   if (!user) return <Navigate to="/login" />;
   const userRoles = Array.isArray(user.roles) ? user.roles : [];
-  if (roles && !roles.some((r) => userRoles.includes(r))) return <Navigate to="/" />;
+  if (roles && !roles.some((r) => userRoles.includes(r))) {
+    return <Navigate to={isTucumanDirectUser(user) ? '/bet' : '/'} replace />;
+  }
   return children;
+}
+
+function HomeRoute() {
+  const { user } = useAuth();
+  if (isTucumanDirectUser(user)) {
+    return <Navigate to="/bet" replace />;
+  }
+  return <SelectLotteryDraw />;
 }
 
 export default function App() {
@@ -35,7 +46,7 @@ export default function App() {
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route element={<Layout />}>
-          <Route path="/" element={<ProtectedRoute><SelectLotteryDraw /></ProtectedRoute>} />
+          <Route path="/" element={<ProtectedRoute><HomeRoute /></ProtectedRoute>} />
           <Route path="/bet" element={<ProtectedRoute><PlaceBetPage /></ProtectedRoute>} />
 
           <Route path="/horarios" element={<ProtectedRoute roles={['super_admin']}><HorariosPage /></ProtectedRoute>} />

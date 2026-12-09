@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import { useBet } from '../context/BetContext';
 import { useAuth } from '../context/AuthContext';
+import { isTucumanDirectUser, getTucumanOriginalDrawTime } from '../utils/tucumanDirectUser';
 import { FiTrendingUp, FiDollarSign, FiCheckCircle, FiFileText, FiRefreshCw, FiEye, FiTrash2, FiX, FiLock, FiChevronDown, FiChevronRight, FiAlertTriangle } from 'react-icons/fi';
 
 const fmt = (n) => Number(n).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -275,7 +276,16 @@ export default function DashboardPage() {
                     {entry.displaySequence}
                   </td>
                   <td className="p-2 text-gray-300">{entry.user?.name}</td>
-                  <td className="p-2 text-gray-300">{entry.draw?.name || '-'}</td>
+                  <td className="p-2 text-gray-300">
+                    {(() => {
+                      const dName = entry.draw?.name || '-';
+                      if (isTucumanDirectUser(entry.user || currentUser)) {
+                        const t = getTucumanOriginalDrawTime(dName);
+                        if (t) return `${t} ${dName}`;
+                      }
+                      return dName;
+                    })()}
+                  </td>
                   <td className="p-2 text-gray-400 font-mono text-xs">{entry.created_at ? entry.created_at.split(' ')[1]?.slice(0, 5) : '-'}</td>
                   <td className="p-2 text-right text-white">${fmt(entry.sectionTotal)}</td>
                   <td className="p-2 text-center">
@@ -400,10 +410,20 @@ export default function DashboardPage() {
               {(() => {
                 let seqCounter = 0;
                 return viewBetEntries.map((entry) => {
+                  const entryUser = entry.user || viewBet.user || currentUser;
+                  const isEntryDirect = isTucumanDirectUser(entryUser);
+                  const isEntryTucOriginal =
+                    isEntryDirect || entryUser?.schedule_preferences?.tucuman_scheme === 'original';
                   const drawName = entry.draw?.name || '-';
+                  const drawTime = isEntryDirect ? getTucumanOriginalDrawTime(drawName) : null;
+                  const drawTitle = drawTime ? `${drawTime} ${drawName}` : drawName;
                   const lotInitials = (entry.draw_lotteries || []).map((dl) => {
                     const ini = dl.lottery_initials;
-                    if (drawName === 'Vespertina' && ['CAT', 'SGO', 'TUC', 'LRT'].includes(ini)) {
+                    if (
+                      drawName === 'Vespertina' &&
+                      ['CAT', 'SGO', 'TUC', 'LRT'].includes(ini) &&
+                      !(ini === 'TUC' && isEntryTucOriginal)
+                    ) {
                       return `${ini} Tardecita`;
                     }
                     return ini;
@@ -418,7 +438,7 @@ export default function DashboardPage() {
 
                   return (
                     <div key={`${entry.bet_id || entry.id}-${entry.draw?.id || 0}`}>
-                      <p className="text-center text-white font-bold text-sm">{drawName}</p>
+                      <p className="text-center text-white font-bold text-sm">{drawTitle}</p>
                       {lotInitials.length > 0 && (
                         <p className="text-center text-indigo-300 font-bold mb-2">{lotInitials.join(' . ')}</p>
                       )}

@@ -1,3 +1,5 @@
+import { isTucumanDirectUser, getTucumanOriginalDrawTime } from './tucumanDirectUser';
+
 /**
  * Formatea un monto en formato argentino ($1.500,00).
  */
@@ -40,12 +42,17 @@ function formatTicketDate(rawDate) {
  * Normaliza una apuesta individual o un array de apuestas (múltiples turnos de la misma secuencia)
  * en secciones ordenadas por turno, reflejando exactamente la vista previa.
  */
-function buildTicketSections(betOrBets) {
+function buildTicketSections(betOrBets, options = {}) {
   const betsList = Array.isArray(betOrBets)
     ? betOrBets.filter(Boolean)
     : (betOrBets ? [betOrBets] : []);
 
   const firstBet = betsList[0] || {};
+  const betUser = firstBet?.user || options?.user || null;
+  const isTucumanDirect = isTucumanDirectUser(betUser);
+  const isTucOriginal =
+    isTucumanDirect || betUser?.schedule_preferences?.tucuman_scheme === 'original';
+
   const sections = [];
   let grandTotal = 0;
 
@@ -75,12 +82,22 @@ function buildTicketSections(betOrBets) {
       const lotLabels = drawLots
         .map((dl) => {
           const initials = dl.lottery_initials || '';
-          if (draw.name === 'Vespertina' && ['CAT', 'SGO', 'TUC', 'LRT'].includes(initials)) {
+          if (
+            draw.name === 'Vespertina' &&
+            ['CAT', 'SGO', 'TUC', 'LRT'].includes(initials) &&
+            !(initials === 'TUC' && isTucOriginal)
+          ) {
             return `${initials} Tardecita`;
           }
           return initials;
         })
         .filter(Boolean);
+
+      const rawDrawName = draw.name || 'Sorteo';
+      const drawTime = isTucumanDirect
+        ? (draw.draw_time || getTucumanOriginalDrawTime(rawDrawName))
+        : null;
+      const drawTitle = drawTime ? `${drawTime} ${rawDrawName}` : rawDrawName;
 
       const simpleTotal = simpleBase * lotCount;
       const redTotal = redBase * lotCount;
@@ -89,7 +106,9 @@ function buildTicketSections(betOrBets) {
 
       sections.push({
         drawId: draw.id,
-        drawName: draw.name || 'Sorteo',
+        drawName: rawDrawName,
+        drawTime,
+        drawTitle,
         lotCount,
         lotLabels,
         items,
@@ -101,13 +120,17 @@ function buildTicketSections(betOrBets) {
     }
   }
 
+  if (isTucumanDirect && sections.length > 1) {
+    sections.sort((a, b) => (a.drawTime || '99:99').localeCompare(b.drawTime || '99:99'));
+  }
+
   if (grandTotal <= 0) {
     grandTotal = betsList.reduce((acc, b) => acc + Number(b?.total || 0), 0);
   }
 
   return {
     sequence: firstBet?.sequence || '000000',
-    pasador: firstBet?.user?.name || 'Agencia',
+    pasador: betUser?.name || 'Agencia',
     dateStr: formatTicketDate(firstBet?.created_at),
     sections,
     grandTotal,
@@ -120,16 +143,17 @@ function buildTicketSections(betOrBets) {
  * Diseñado con tipografía aumentada (+3px), alto contraste y estilos en negrita para máxima legibilidad.
  *
  * @param {Object|Object[]} betOrBets - Apuesta única o array de apuestas de la misma secuencia
+ * @param {Object} [options] - Opciones adicionales (ej. { user })
  * @returns {Promise<Blob>}
  */
-export function generateTicketImageBlob(betOrBets) {
+export function generateTicketImageBlob(betOrBets, options = {}) {
   return new Promise((resolve, reject) => {
     try {
       const scale = 2; // Factor de escala para resolución retina ultra nítida
       const baseWidth = 440;
       const width = baseWidth * scale;
 
-      const { sequence, pasador, dateStr, sections, grandTotal } = buildTicketSections(betOrBets);
+      const { sequence, pasador, dateStr, sections, grandTotal } = buildTicketSections(betOrBets, options);
 
       const lineHeight = 27 * scale;
       const margin = 20 * scale;
@@ -242,7 +266,7 @@ export function generateTicketImageBlob(betOrBets) {
         const sec = sections[i];
 
         // Turno (+3px: 19)
-        drawText(sec.drawName, width / 2, 'center', true, 19);
+        drawText(sec.drawTitle || sec.drawName, width / 2, 'center', true, 19);
         y += lineHeight * 1.1;
 
         // Loterías con badge "(N Lot)" y salto de línea automático si hay muchas

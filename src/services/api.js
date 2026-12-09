@@ -12,7 +12,7 @@ const api = axios.create({
 // que no cambian al navegar entre secciones (loterias, horarios, draws).
 // Reduce el delay perceptivo en produccion (la BD remota tarda ~0.8s por query).
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutos
-const GET_CACHE_KEY = 'api_get_cache_v11';
+const GET_CACHE_KEY = 'api_get_cache_v13';
 
 function readCache() {
   try {
@@ -55,7 +55,8 @@ const SIN_CACHE_EXACTO = [
 const DYNAMIC_PREFIXES = ['/extracts/', '/externos/dashboard/', '/bets', '/aciertos', '/users/super-panel', '/users'];
 
 function getUrlTTL(url) {
-  if (DYNAMIC_PREFIXES.some((prefijo) => url.startsWith(prefijo))) {
+  const path = url.split('?')[0];
+  if (DYNAMIC_PREFIXES.some((prefijo) => path.startsWith(prefijo))) {
     return 15 * 1000; // 15 segundos para datos vivos
   }
   return CACHE_TTL; // 5 minutos para loterias, horarios, etc.
@@ -65,7 +66,8 @@ function cacheable(config) {
   const url = config.url || '';
   if (!url || (config.method || 'get').toLowerCase() !== 'get') return false;
   if (config.responseType === 'blob') return false;
-  if (SIN_CACHE_EXACTO.includes(url) || url.startsWith('/bets')) return false;
+  const path = url.split('?')[0];
+  if (SIN_CACHE_EXACTO.includes(path) || path.startsWith('/bets')) return false;
   return true;
 }
 

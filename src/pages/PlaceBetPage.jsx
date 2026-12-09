@@ -39,7 +39,7 @@ export default function PlaceBetPage() {
   const roles = Array.isArray(user?.roles) ? user.roles : [];
   const isSuperAdmin = roles.includes('super_admin');
   const isTucumanDirect = isTucumanDirectUser(user);
-  const isTucOriginal = user?.schedule_preferences?.tucuman_scheme === 'original';
+  const isTucOriginal = isTucumanDirect || user?.schedule_preferences?.tucuman_scheme === 'original';
   const navigate = useNavigate();
   const copiedBetRef = useRef(null);
 
@@ -211,7 +211,7 @@ export default function PlaceBetPage() {
   const drawNames = draws.filter((d) => selectedDraws.includes(d.id)).map((d) => d.name).join(' / ');
   const hasVespertina = draws.filter((d) => selectedDraws.includes(d.id)).some(d => d.name === 'Vespertina');
   const lotteryLabels = lotteries.filter((l) => allSelectedLotteryIds.includes(l.id)).map((l) => {
-    if (hasVespertina && ['CAT', 'SGO', 'TUC', 'LRT'].includes(l.initials)) {
+    if (hasVespertina && ['CAT', 'SGO', 'TUC', 'LRT'].includes(l.initials) && !(l.initials === 'TUC' && isTucOriginal)) {
       return `${l.initials} Tardecita`;
     }
     return l.initials;
@@ -661,7 +661,7 @@ export default function PlaceBetPage() {
     setActionLoading(true);
     try {
       const firstBet = Array.isArray(betsOrBet) ? betsOrBet[0] : betsOrBet;
-      const blob = await generateTicketImageBlob(betsOrBet);
+      const blob = await generateTicketImageBlob(betsOrBet, { user });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -688,7 +688,7 @@ export default function PlaceBetPage() {
       // Generar imagen JPG para compartir (las imágenes JPG tienen soporte universal nativo en Android/Samsung)
       let imageBlob = null;
       try {
-        imageBlob = await generateTicketImageBlob(betsOrBet);
+        imageBlob = await generateTicketImageBlob(betsOrBet, { user });
       } catch (err) {
         console.warn('No se pudo generar imagen para share:', err);
       }

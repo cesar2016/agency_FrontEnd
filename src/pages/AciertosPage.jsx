@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { isTucumanDirectUser, formatTucumanDirectDrawLabel } from '../utils/tucumanDirectUser';
 import { FiRefreshCw, FiRotateCcw } from 'react-icons/fi';
 
 // Premios por terminación de cifras (ejemplo base $100). Paga todos los días.
@@ -276,9 +277,17 @@ export default function AciertosPage() {
               </thead>
               <tbody>
                 {Object.entries(aciertos).flatMap(([drawName, results]) =>
-                  results.map((r) => (
+                  results.map((r) => {
+                    const baseDrawName =
+                      r.extract?.lottery?.initials === 'TUC' && r.bet?.draw?.name
+                        ? r.bet.draw.name
+                        : (r.extract?.draw?.name || drawName || '-');
+                    const displayDraw = isTucumanDirectUser(r.bet?.user || user)
+                      ? formatTucumanDirectDrawLabel(baseDrawName)
+                      : baseDrawName;
+                    return (
                     <tr key={r.id} className="border-t border-gray-700/30 text-gray-200">
-                      <td className="p-2 text-xs text-indigo-300 whitespace-nowrap">{r.extract?.draw?.name || '-'}</td>
+                      <td className="p-2 text-xs text-indigo-300 whitespace-nowrap">{displayDraw}</td>
                       <td className="p-2 text-xs">{r.extract?.lottery?.initials || '-'}</td>
                       <td className="p-2 text-xs">{r.bet?.user?.name || '-'}</td>
                       <td className="p-2 font-mono font-bold text-white">
@@ -298,7 +307,8 @@ export default function AciertosPage() {
                       <td className="p-2 text-right">${fmt(r.bet?.total || 0)}</td>
                       <td className="p-2 text-right text-green-400 font-bold">${fmt(r.prize_amount)}</td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
               <tfoot>

@@ -23,8 +23,47 @@ import {
 } from '../utils/supportPush';
 
 const BUBBLE_POS_STORAGE_KEY = 'support_chat_bubble_pos_v1';
+const GUEST_SESSION_STORAGE_KEY = 'support_chat_guest_session_v1';
 const BUBBLE_MARGIN = 8;
 const DRAG_THRESHOLD_PX = 6;
+
+function loadGuestSession() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(GUEST_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.token === 'string' && parsed.token.length >= 32) {
+      return {
+        token: parsed.token,
+        conversationId: parsed.conversationId || null,
+        name: typeof parsed.name === 'string' ? parsed.name : '',
+        contact: typeof parsed.contact === 'string' ? parsed.contact : '',
+      };
+    }
+  } catch {
+    /* silencioso */
+  }
+  return null;
+}
+
+function saveGuestSession(session) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(GUEST_SESSION_STORAGE_KEY, JSON.stringify(session));
+  } catch {
+    /* silencioso */
+  }
+}
+
+function clearGuestSession() {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(GUEST_SESSION_STORAGE_KEY);
+  } catch {
+    /* silencioso */
+  }
+}
 
 function loadSavedBubblePos() {
   if (typeof window === 'undefined') return null;
@@ -252,12 +291,19 @@ function MessageStatusChecks({ status, deliveredAt, readAt, variant = 'bubble' }
   );
 }
 
-export default function SupportChatWidget() {
+export default function SupportChatWidget({ guestMode = false, initialGuestContact = '' } = {}) {
   const { user } = useAuth();
-  const chatRole = user?.support_chat_role || null;
-  const isAgent = chatRole === 'agent';
-  const isClient = chatRole === 'client';
-  const enabled = isAgent || isClient;
+  const chatRole = guestMode ? 'client' : user?.support_chat_role || null;
+  const isAgent = !guestMode && chatRole === 'agent';
+  const isClient = guestMode || chatRole === 'client';
+  const enabled = guestMode || isAgent || isClient;
+
+  const initialGuest = guestMode ? loadGuestSession() : null;
+  const [guestSession, setGuestSession] = useState(initialGuest);
+  const [guestName, setGuestName] = useState(() => initialGuest?.name || '');
+  const [guestContact, setGuestContact] = useState(
+    () => initialGuest?.contact || initialGuestContact || ''
+  );
 
   const [isOpen, setIsOpen] = useState(false);
   const [totalUnread, setTotalUnread] = useState(0);
@@ -266,7 +312,9 @@ export default function SupportChatWidget() {
   const [agentTab, setAgentTab] = useState('chats'); // 'chats' | 'clients'
   const [searchTerm, setSearchTerm] = useState('');
 
-  const [activeConversationId, setActiveConversationId] = useState(null);
+  const [activeConversationId, setActiveConversationId] = useState(
+    () => initialGuest?.conversationId || null
+  );
   const [pendingClient, setPendingClient] = useState(null); // cliente seleccionado sin charla previa
   const [messages, setMessages] = useState([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -295,6 +343,8 @@ export default function SupportChatWidget() {
     h: typeof window !== 'undefined' ? window.innerHeight : 800,
   }));
 
+  const guestTokenRef = useRef(initialGuest?.token || '');
+  const guestNameInputRef = useRef(null);
   const lastMessageIdRef = useRef(0);
   const summaryInitializedRef = useRef(false);
   const lastSummaryNotifIdRef = useRef(0);
@@ -309,6 +359,16 @@ export default function SupportChatWidget() {
   const suppressClickRef = useRef(false);
 
   useEffect(() => {
+    guestTokenRef.current = guestSession?.token || '';
+  }, [guestSession]);
+
+  useEffect(() => {
+    if (guestMode && initialGuestContact && !guestSession?.token) {
+      setGuestContact((prev) => prev || initialGuestContact);
+    }
+  }, [guestMode, initialGuestContact, guestSession?.token]);
+
+  useEffect(() => {
     isOpenRef.current = isOpen;
   }, [isOpen]);
 
@@ -320,11 +380,26 @@ export default function SupportChatWidget() {
 
   // Reiniciar estado de seguimiento si cambia el usuario logueado
   useEffect(() => {
+    if (guestMode) return;
     summaryInitializedRef.current = false;
     lastSummaryNotifIdRef.current = 0;
     lastPlayedMsgIdRef.current = 0;
     lastMessageIdRef.current = 0;
-  }, [user?.id]);
+  }, [user?.id, guestMode]);
+
+  const resetGuestSession = useCallback(() => {
+    clearGuestSession();
+    guestTokenRef.current = '';
+    setGuestSession(null);
+    setActiveConversationId(null);
+    setMessages([]);
+    setTotalUnread(0);
+    setErrorMsg('');
+    lastMessageIdRef.current = 0;
+    summaryInitializedRef.current = false;
+    lastSummaryNotifIdRef.current = 0;
+    lastPlayedMsgIdRef.current = 0;
+  }, []);
 
   // Mantener la burbuja dentro de los límites visibles de la pantalla y actualizar viewport
   useEffect(() => {
@@ -381,6 +456,21 @@ export default function SupportChatWidget() {
   // Marcar conversación como leída
   const markConversationRead = useCallback(
     async (convId) => {
+      if (guestMode) {
+        if (!guestTokenRef.current) return;
+        try {
+          await api.post(
+            '/public/support-chat/read',
+            {},
+            { headers: { 'X-Support-Guest-Token': guestTokenRef.current } }
+          );
+          setTotalUnread(0);
+        } catch {
+          /* silencioso */
+        }
+        return;
+      }
+
       if (!convId) return;
       try {
         await api.post(`/support-chat/conversations/${convId}/read`);
@@ -396,12 +486,15 @@ export default function SupportChatWidget() {
         /* silencioso */
       }
     },
-    [isClient]
+    [guestMode, isClient]
   );
 
   // Cargar lista de conversaciones
   const fetchConversations = useCallback(async () => {
     if (!enabled) return [];
+    if (guestMode) {
+      return activeConversationIdRef.current ? [{ id: activeConversationIdRef.current }] : [];
+    }
     try {
       const { data } = await api.get('/support-chat/conversations');
       const list = Array.isArray(data?.conversations) ? data.conversations : [];
@@ -412,7 +505,7 @@ export default function SupportChatWidget() {
     } catch {
       return [];
     }
-  }, [enabled]);
+  }, [enabled, guestMode]);
 
   // Cargar lista de clientes admin (solo Cesar SAdmin)
   const fetchClients = useCallback(async () => {
@@ -428,15 +521,30 @@ export default function SupportChatWidget() {
   // Cargar mensajes (inicial o incremental con after_id) + actualizar estados de entrega/lectura
   const fetchMessages = useCallback(
     async (convId, { incremental = false } = {}) => {
-      if (!convId) return;
+      if (guestMode) {
+        if (!guestTokenRef.current) return;
+      } else if (!convId) {
+        return;
+      }
+
       if (!incremental) setLoadingMessages(true);
       try {
         const afterId = incremental ? lastMessageIdRef.current : 0;
-        const { data } = await api.get(`/support-chat/conversations/${convId}/messages`, {
-          params: afterId > 0 ? { after_id: afterId } : undefined,
-        });
+        const { data } = guestMode
+          ? await api.get('/public/support-chat/messages', {
+              params: afterId > 0 ? { after_id: afterId } : undefined,
+              headers: { 'X-Support-Guest-Token': guestTokenRef.current },
+            })
+          : await api.get(`/support-chat/conversations/${convId}/messages`, {
+              params: afterId > 0 ? { after_id: afterId } : undefined,
+            });
         const incoming = Array.isArray(data?.messages) ? data.messages : [];
         const receipts = data?.receipts || null;
+        const resolvedConvId = data?.conversation?.id || convId;
+
+        if (guestMode && resolvedConvId && resolvedConvId !== activeConversationIdRef.current) {
+          setActiveConversationId(resolvedConvId);
+        }
 
         if (!incremental) {
           setMessages(applyMessageReceipts(incoming, receipts, chatRole));
@@ -448,7 +556,7 @@ export default function SupportChatWidget() {
             lastPlayedMsgIdRef.current = Math.max(lastPlayedMsgIdRef.current, maxOppositeId);
           }
           scrollToBottom();
-          markConversationRead(convId);
+          markConversationRead(resolvedConvId);
         } else {
           const prevLastId = lastMessageIdRef.current;
           const fresh = incoming.filter((m) => Number(m.id) > prevLastId);
@@ -477,18 +585,22 @@ export default function SupportChatWidget() {
               summaryInitializedRef.current = true;
               lastSummaryNotifIdRef.current = Math.max(lastSummaryNotifIdRef.current, maxOppositeId);
               notifyIncomingMessage(maxOppositeId);
-              markConversationRead(convId);
+              markConversationRead(resolvedConvId);
             }
             scrollToBottom();
           }
         }
-      } catch {
-        if (!incremental) setErrorMsg('No se pudieron cargar los mensajes.');
+      } catch (err) {
+        if (guestMode && err?.response?.status === 404) {
+          resetGuestSession();
+        } else if (!incremental) {
+          setErrorMsg('No se pudieron cargar los mensajes.');
+        }
       } finally {
         if (!incremental) setLoadingMessages(false);
       }
     },
-    [chatRole, markConversationRead, notifyIncomingMessage, scrollToBottom]
+    [chatRole, guestMode, markConversationRead, notifyIncomingMessage, resetGuestSession, scrollToBottom]
   );
 
   // Abrir una conversación específica
@@ -614,10 +726,22 @@ export default function SupportChatWidget() {
   // Polling ligero de resumen: detecta respuestas nuevas, reproduce /agua-plop.mp3 y abre la ventana sola
   useEffect(() => {
     if (!enabled) return;
+    if (guestMode && !guestSession?.token) return;
 
     const pollSummary = async () => {
+      if (guestMode && !guestTokenRef.current) return;
       try {
-        const { data } = await api.get('/support-chat/summary');
+        const { data } = guestMode
+          ? await api.get('/public/support-chat/summary', {
+              headers: { 'X-Support-Guest-Token': guestTokenRef.current },
+            })
+          : await api.get('/support-chat/summary');
+
+        if (guestMode && data?.active === false) {
+          resetGuestSession();
+          return;
+        }
+
         const unread = Number(data?.total_unread || 0);
         setTotalUnread(unread);
 
@@ -682,7 +806,18 @@ export default function SupportChatWidget() {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [enabled, isAgent, isClient, isOpen, fetchConversations, fetchMessages, notifyIncomingMessage]);
+  }, [
+    enabled,
+    guestMode,
+    guestSession?.token,
+    isAgent,
+    isClient,
+    isOpen,
+    fetchConversations,
+    fetchMessages,
+    notifyIncomingMessage,
+    resetGuestSession,
+  ]);
 
   // Al abrir el panel manualmente, cargar conversaciones y mensajes
   useEffect(() => {
@@ -691,6 +826,17 @@ export default function SupportChatWidget() {
     if (skipNextOpenLoadRef.current) {
       skipNextOpenLoadRef.current = false;
       return;
+    }
+
+    if (guestMode) {
+      if (guestTokenRef.current) {
+        lastMessageIdRef.current = 0;
+        fetchMessages(activeConversationIdRef.current || 'guest', { incremental: false });
+      } else {
+        setMessages([]);
+        setTimeout(() => guestNameInputRef.current?.focus(), 100);
+      }
+      return undefined;
     }
 
     let cancelled = false;
@@ -715,7 +861,7 @@ export default function SupportChatWidget() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, isOpen]);
+  }, [enabled, isOpen, guestMode]);
 
   // Polling vivo cada 3s de mensajes nuevos cuando el chat está abierto
   useEffect(() => {
@@ -723,7 +869,11 @@ export default function SupportChatWidget() {
 
     const msgTimer = setInterval(() => {
       if (document.hidden) return;
-      if (activeConversationId) {
+      if (guestMode) {
+        if (guestTokenRef.current) {
+          fetchMessages(activeConversationId || 'guest', { incremental: true });
+        }
+      } else if (activeConversationId) {
         fetchMessages(activeConversationId, { incremental: true });
       }
     }, 3000);
@@ -738,7 +888,7 @@ export default function SupportChatWidget() {
       clearInterval(msgTimer);
       if (listTimer) clearInterval(listTimer);
     };
-  }, [enabled, isOpen, isAgent, activeConversationId, fetchMessages, fetchConversations]);
+  }, [enabled, isOpen, guestMode, isAgent, activeConversationId, fetchMessages, fetchConversations]);
 
   // Enviar mensaje (con estado optimista "sending" -> "sent")
   const handleSend = async (e) => {
@@ -746,8 +896,16 @@ export default function SupportChatWidget() {
     const body = draft.trim();
     if (!body || sending) return;
 
+    if (guestMode && !guestTokenRef.current) {
+      if (!guestName.trim()) {
+        setErrorMsg('Ingresá tu nombre para iniciar el chat con soporte.');
+        guestNameInputRef.current?.focus();
+        return;
+      }
+    }
+
     const canSend =
-      Boolean(activeConversationId) || isClient || (isAgent && Boolean(pendingClient));
+      guestMode || Boolean(activeConversationId) || isClient || (isAgent && Boolean(pendingClient));
     if (!canSend) return;
 
     const tempId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -770,7 +928,21 @@ export default function SupportChatWidget() {
 
     try {
       let res;
-      if (activeConversationId) {
+      if (guestMode) {
+        res = await api.post(
+          '/public/support-chat/messages',
+          {
+            body,
+            guest_name: guestName.trim() || undefined,
+            guest_contact: guestContact.trim() || undefined,
+          },
+          {
+            headers: guestTokenRef.current
+              ? { 'X-Support-Guest-Token': guestTokenRef.current }
+              : undefined,
+          }
+        );
+      } else if (activeConversationId) {
         res = await api.post(`/support-chat/conversations/${activeConversationId}/messages`, { body });
       } else if (isClient) {
         res = await api.post('/support-chat/messages', { body });
@@ -783,6 +955,19 @@ export default function SupportChatWidget() {
 
       const newConv = res.data?.conversation;
       const newMsg = res.data?.message;
+
+      if (guestMode && res.data?.guest_token) {
+        const nextSession = {
+          token: res.data.guest_token,
+          conversationId: newConv?.id || null,
+          name: guestName.trim(),
+          contact: guestContact.trim(),
+        };
+        guestTokenRef.current = nextSession.token;
+        summaryInitializedRef.current = true;
+        saveGuestSession(nextSession);
+        setGuestSession(nextSession);
+      }
 
       if (newConv?.id && !activeConversationId) {
         setActiveConversationId(newConv.id);
@@ -801,8 +986,10 @@ export default function SupportChatWidget() {
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
       }
 
-      fetchConversations();
-      if (isAgent) fetchClients();
+      if (!guestMode) {
+        fetchConversations();
+        if (isAgent) fetchClients();
+      }
     } catch (err) {
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
       setDraft((prev) => prev || body);
@@ -992,13 +1179,28 @@ export default function SupportChatWidget() {
                 </div>
                 <div className="text-[11px] text-indigo-200/80 truncate">
                   {isAgent
-                    ? 'Exclusivo Cesar SAdmin • Clientes Admin'
-                    : 'Comunicación directa con administración'}
+                    ? 'Exclusivo Cesar SAdmin • Clientes Admin y Login'
+                    : guestMode
+                      ? guestSession?.name
+                        ? `Conectado como ${guestSession.name}`
+                        : 'Consultá en vivo con administración'
+                      : 'Comunicación directa con administración'}
                 </div>
               </div>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              {guestMode && guestSession?.token && (
+                <button
+                  type="button"
+                  onClick={resetGuestSession}
+                  title="Iniciar una consulta nueva"
+                  className="text-[11px] font-medium text-indigo-200 hover:text-white bg-white/10 hover:bg-white/20 px-2 py-1 rounded-lg transition cursor-pointer"
+                >
+                  Nueva
+                </button>
+              )}
+
               {isAgent && pushSupported && (
                 pushSubscribed ? (
                   <div className="flex items-center gap-1">
@@ -1160,9 +1362,16 @@ export default function SupportChatWidget() {
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-bold text-white truncate">
-                                {conv.client?.name || 'Cliente Admin'}
-                              </span>
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="text-xs font-bold text-white truncate">
+                                  {conv.client?.name || 'Cliente Admin'}
+                                </span>
+                                {conv.is_guest && (
+                                  <span className="bg-amber-500/20 text-amber-300 border border-amber-400/35 text-[9px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wide shrink-0">
+                                    Login
+                                  </span>
+                                )}
+                              </div>
                               <div className="flex items-center gap-1.5 shrink-0">
                                 {conv.unread_count > 0 && (
                                   <span className="bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none">
@@ -1238,12 +1447,22 @@ export default function SupportChatWidget() {
                         <FiArrowLeft size={16} />
                       </button>
                       <div className="min-w-0">
-                        <div className="text-sm font-bold text-white truncate">
-                          {activeClientInfo.name}
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-bold text-white truncate">
+                            {activeClientInfo.name}
+                          </span>
+                          {activeClientInfo.is_guest && (
+                            <span className="bg-amber-500/20 text-amber-300 border border-amber-400/35 text-[9px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wide shrink-0">
+                              Login
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-gray-400 truncate">
-                          @{activeClientInfo.username}
-                          {activeClientInfo.whatsapp ? ` • ${activeClientInfo.whatsapp}` : ''}
+                          {activeClientInfo.is_guest
+                            ? activeClientInfo.username && activeClientInfo.username !== 'desde-login'
+                              ? `Contacto: ${activeClientInfo.username}`
+                              : 'Chat iniciado desde la pantalla de Login'
+                            : `@${activeClientInfo.username}${activeClientInfo.whatsapp ? ` • ${activeClientInfo.whatsapp}` : ''}`}
                         </div>
                       </div>
                     </div>
@@ -1330,21 +1549,67 @@ export default function SupportChatWidget() {
               </div>
             </div>
           ) : (
-            /* Vista Cliente Admin */
+            /* Vista Cliente Admin o Visitante en Login */
             <div className="flex-1 flex flex-col min-h-0 bg-gray-900/60">
               <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
                 {loadingMessages ? (
                   <div className="text-center text-xs text-gray-400 py-8">Cargando mensajes...</div>
                 ) : messages.length === 0 ? (
-                  <div className="bg-indigo-950/50 border border-indigo-500/20 rounded-xl p-4 text-center my-6">
-                    <FiMessageCircle size={28} className="text-indigo-400 mx-auto mb-2" />
-                    <p className="text-sm font-semibold text-white">
-                      ¡Hola {user?.name}!
-                    </p>
-                    <p className="text-xs text-gray-300 mt-1 leading-relaxed">
-                      Escribinos tu consulta acá para hablar en vivo con soporte técnico de administración.
-                    </p>
-                  </div>
+                  guestMode && !guestSession?.token ? (
+                    <div className="bg-indigo-950/50 border border-indigo-500/25 rounded-xl p-4 my-2 space-y-3">
+                      <div className="text-center">
+                        <FiMessageCircle size={26} className="text-indigo-400 mx-auto mb-1.5" />
+                        <p className="text-sm font-semibold text-white">
+                          ¡Hola! ¿Necesitás ayuda?
+                        </p>
+                        <p className="text-xs text-gray-300 mt-1 leading-relaxed">
+                          Completá tu nombre y escribinos tu consulta abajo para hablar en vivo con soporte.
+                        </p>
+                      </div>
+                      <div className="space-y-2">
+                        <div>
+                          <label className="text-[11px] font-medium text-indigo-200 block mb-1">
+                            Tu nombre *
+                          </label>
+                          <input
+                            ref={guestNameInputRef}
+                            type="text"
+                            value={guestName}
+                            onChange={(e) => {
+                              setGuestName(e.target.value);
+                              if (errorMsg) setErrorMsg('');
+                            }}
+                            placeholder="Ej: Juan Pérez"
+                            maxLength={120}
+                            className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-1.5 text-xs text-white placeholder-gray-400 focus:outline-none focus:border-indigo-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] font-medium text-gray-300 block mb-1">
+                            Usuario o contacto (opcional)
+                          </label>
+                          <input
+                            type="text"
+                            value={guestContact}
+                            onChange={(e) => setGuestContact(e.target.value)}
+                            placeholder="Usuario de agencia, email o teléfono"
+                            maxLength={160}
+                            className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-1.5 text-xs text-white placeholder-gray-400 focus:outline-none focus:border-indigo-500"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="bg-indigo-950/50 border border-indigo-500/20 rounded-xl p-4 text-center my-6">
+                      <FiMessageCircle size={28} className="text-indigo-400 mx-auto mb-2" />
+                      <p className="text-sm font-semibold text-white">
+                        ¡Hola {guestMode ? guestSession?.name || '' : user?.name}!
+                      </p>
+                      <p className="text-xs text-gray-300 mt-1 leading-relaxed">
+                        Escribinos tu consulta acá para hablar en vivo con soporte técnico de administración.
+                      </p>
+                    </div>
+                  )
                 ) : (
                   messages.map((m) => {
                     const mine = m.sender_role === 'client';

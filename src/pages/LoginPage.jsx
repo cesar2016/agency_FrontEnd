@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { isTucumanDirectUser } from '../utils/tucumanDirectUser';
+import SupportChatWidget from '../components/SupportChatWidget';
 
 export default function LoginPage() {
   const [searchParams] = useSearchParams();
@@ -96,6 +97,7 @@ export default function LoginPage() {
         </form>
         </div>
       </div>
+      <SupportChatWidget guestMode initialGuestContact={presetUser} />
     </div>
   );
 }

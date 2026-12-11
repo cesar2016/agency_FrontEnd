@@ -67,7 +67,14 @@ function cacheable(config) {
   if (!url || (config.method || 'get').toLowerCase() !== 'get') return false;
   if (config.responseType === 'blob') return false;
   const path = url.split('?')[0];
-  if (SIN_CACHE_EXACTO.includes(path) || path.startsWith('/bets') || path.startsWith('/support-chat')) return false;
+  if (
+    SIN_CACHE_EXACTO.includes(path) ||
+    path.startsWith('/bets') ||
+    path.startsWith('/support-chat') ||
+    path.startsWith('/public/support-chat')
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -123,6 +130,7 @@ api.interceptors.response.use(
     const reqPath = (response.config.url || '').split('?')[0];
     if (
       !reqPath.startsWith('/support-chat') &&
+      !reqPath.startsWith('/public/support-chat') &&
       ['post', 'put', 'patch', 'delete'].includes((response.config.method || '').toLowerCase())
     ) {
       writeCache({});
@@ -140,8 +148,13 @@ api.interceptors.response.use(
       writeCache(map);
     }
     // Si el token expira o es invalido (ej. base de datos reiniciada), redirigir.
-    // Ignoramos el 401 si viene del propio /login para no entorpecer los mensajes.
-    if (error.response?.status === 401 && !error.config.url?.endsWith('/login')) {
+    // Ignoramos el 401 si viene del propio /login o del chat público del login.
+    const errUrl = error.config?.url || '';
+    if (
+      error.response?.status === 401 &&
+      !errUrl.endsWith('/login') &&
+      !errUrl.startsWith('/public/support-chat')
+    ) {
       localStorage.removeItem('token');
       window.location.href = '/login';
     }

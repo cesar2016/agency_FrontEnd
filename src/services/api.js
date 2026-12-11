@@ -67,7 +67,7 @@ function cacheable(config) {
   if (!url || (config.method || 'get').toLowerCase() !== 'get') return false;
   if (config.responseType === 'blob') return false;
   const path = url.split('?')[0];
-  if (SIN_CACHE_EXACTO.includes(path) || path.startsWith('/bets')) return false;
+  if (SIN_CACHE_EXACTO.includes(path) || path.startsWith('/bets') || path.startsWith('/support-chat')) return false;
   return true;
 }
 
@@ -119,8 +119,12 @@ api.interceptors.response.use(
       map[cacheKey(response.config.url, response.config.params)] = { t: Date.now(), data: response.data };
       writeCache(map);
     }
-    // Las mutaciones invalidan el cache de GET para refrescar al recargar.
-    if (['post', 'put', 'patch', 'delete'].includes((response.config.method || '').toLowerCase())) {
+    // Las mutaciones invalidan el cache de GET para refrescar al recargar (salvo chat de soporte).
+    const reqPath = (response.config.url || '').split('?')[0];
+    if (
+      !reqPath.startsWith('/support-chat') &&
+      ['post', 'put', 'patch', 'delete'].includes((response.config.method || '').toLowerCase())
+    ) {
       writeCache({});
     }
     return response;

@@ -4,6 +4,7 @@ import { Outlet, Link, NavLink, useLocation, useNavigate } from 'react-router-do
 import { useAuth } from '../../context/AuthContext';
 import { isTucumanDirectUser } from '../../utils/tucumanDirectUser';
 import WhatsAppNoticeBanner from '../WhatsAppNoticeBanner';
+import SupportChatWidget from '../SupportChatWidget';
 import { FiLogOut, FiDollarSign, FiTrendingUp, FiHome, FiCheckCircle, FiMenu, FiX, FiList, FiGrid, FiChevronDown, FiUsers, FiPercent, FiAlertTriangle, FiShield } from 'react-icons/fi';
 
 const SCRAPER_LINKS = [
@@ -207,6 +208,7 @@ export default function Layout() {
       <main className="flex-1 p-4 md:p-6">
         <Outlet />
       </main>
+      <SupportChatWidget />
     </div>
   );
 }

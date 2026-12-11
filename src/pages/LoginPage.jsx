@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { isTucumanDirectUser } from '../utils/tucumanDirectUser';
+import WhatsAppNoticeBanner from '../components/WhatsAppNoticeBanner';
 
 export default function LoginPage() {
   const [searchParams] = useSearchParams();
@@ -39,8 +40,10 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4">
-      <div className="w-full max-w-sm bg-gray-800/50 backdrop-blur-sm border border-indigo-500/20 rounded-2xl p-8 shadow-2xl">
+    <div className="min-h-screen flex flex-col">
+      <WhatsAppNoticeBanner />
+      <div className="flex-1 flex items-center justify-center px-4 py-6">
+        <div className="w-full max-w-sm bg-gray-800/50 backdrop-blur-sm border border-indigo-500/20 rounded-2xl p-8 shadow-2xl">
         <div className="flex items-center justify-center gap-3 mb-6">
           <img src="/logo.png" alt="Logo" className="h-12 w-12 object-contain" />
           <h1 className="text-3xl font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent">
@@ -93,6 +96,7 @@ export default function LoginPage() {
             Ingresar
           </button>
         </form>
+        </div>
       </div>
     </div>
   );

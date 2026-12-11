@@ -4,16 +4,16 @@ export default function WhatsAppNoticeBanner() {
   return (
     <div
       role="status"
-      className="bg-amber-500/20 border-b border-amber-400/50 text-amber-100 px-4 py-2.5 text-center text-xs sm:text-sm font-medium flex items-center justify-center gap-2 flex-wrap relative z-20 w-full shadow-lg"
+      className="bg-red-700/95 border-b-2 border-red-400 text-white px-6 py-5 text-center text-base sm:text-xl font-bold leading-snug flex items-center justify-center gap-3 flex-wrap relative z-20 w-full shadow-2xl"
     >
-      <FiAlertTriangle className="text-amber-300 shrink-0" size={16} />
+      <FiAlertTriangle className="text-yellow-300 shrink-0" size={28} />
       <span>
         Estimados usuarios, estamos sin línea de WhatsApp por 24 hs. Por favor, comunicarse al mail{' '}
         <a
           href="mailto:proypenweb@gmail.com"
-          className="inline-flex items-center gap-1 font-bold underline text-amber-200 hover:text-white transition"
+          className="inline-flex items-center gap-1.5 font-extrabold underline text-yellow-200 hover:text-white transition"
         >
-          <FiMail size={14} />
+          <FiMail size={22} />
           proypenweb@gmail.com
         </a>
         . Gracias.

@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { isTucumanDirectUser } from '../utils/tucumanDirectUser';
-import WhatsAppNoticeBanner from '../components/WhatsAppNoticeBanner';
 
 export default function LoginPage() {
   const [searchParams] = useSearchParams();
@@ -41,7 +40,6 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen flex flex-col">
-      <WhatsAppNoticeBanner />
       <div className="flex-1 flex items-center justify-center px-4 py-6">
         <div className="w-full max-w-sm bg-gray-800/50 backdrop-blur-sm border border-indigo-500/20 rounded-2xl p-8 shadow-2xl">
         <div className="flex items-center justify-center gap-3 mb-6">

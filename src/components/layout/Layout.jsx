@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { Outlet, Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { isTucumanDirectUser } from '../../utils/tucumanDirectUser';
-import WhatsAppNoticeBanner from '../WhatsAppNoticeBanner';
 import SupportChatWidget from '../SupportChatWidget';
 import { FiLogOut, FiDollarSign, FiTrendingUp, FiHome, FiCheckCircle, FiMenu, FiX, FiList, FiGrid, FiChevronDown, FiUsers, FiPercent, FiAlertTriangle, FiShield } from 'react-icons/fi';
 
@@ -154,8 +153,6 @@ export default function Layout() {
           </button>
         </div>
       </nav>
-
-      <WhatsAppNoticeBanner />
 
       {user?.rental_status === 'expiring_today' && (
         <div className="bg-yellow-500/20 border-b border-yellow-500/50 text-yellow-200 px-4 py-2 text-center text-sm font-medium flex items-center justify-center gap-2 relative z-10 w-full animate-pulse shadow-lg cursor-default">

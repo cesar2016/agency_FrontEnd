@@ -8,8 +8,8 @@ import {
   FiSearch,
   FiArrowLeft,
   FiUsers,
-  FiCheck,
   FiMessageSquare,
+  FiMove,
 } from 'react-icons/fi';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
@@ -18,8 +18,88 @@ import {
   getCurrentPushSubscription,
   subscribeToSupportPush,
   unsubscribeFromSupportPush,
-  playNotificationBeep,
+  playNotificationSound,
+  initNotificationAudioUnlock,
 } from '../utils/supportPush';
+
+const BUBBLE_POS_STORAGE_KEY = 'support_chat_bubble_pos_v1';
+const BUBBLE_MARGIN = 8;
+const DRAG_THRESHOLD_PX = 6;
+
+function loadSavedBubblePos() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(BUBBLE_POS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.x === 'number' &&
+      typeof parsed.y === 'number' &&
+      Number.isFinite(parsed.x) &&
+      Number.isFinite(parsed.y)
+    ) {
+      return { x: parsed.x, y: parsed.y };
+    }
+  } catch {
+    /* silencioso */
+  }
+  return null;
+}
+
+function clampBubblePos(x, y, width, height) {
+  if (typeof window === 'undefined') return { x, y };
+  const maxX = Math.max(BUBBLE_MARGIN, window.innerWidth - width - BUBBLE_MARGIN);
+  const maxY = Math.max(BUBBLE_MARGIN, window.innerHeight - height - BUBBLE_MARGIN);
+  return {
+    x: Math.round(Math.min(Math.max(BUBBLE_MARGIN, x), maxX)),
+    y: Math.round(Math.min(Math.max(BUBBLE_MARGIN, y), maxY)),
+  };
+}
+
+function computeChatPanelRect({ isAgent, bubblePos, bubbleSize, viewport }) {
+  const margin = viewport.w < 640 ? 8 : 16;
+  const gap = 12;
+  const width = isAgent
+    ? Math.min(700, Math.max(280, viewport.w - margin * 2))
+    : Math.min(390, Math.max(280, viewport.w - margin * 2));
+  const height = isAgent
+    ? Math.min(560, Math.max(320, Math.floor(viewport.h * 0.82)))
+    : Math.min(520, Math.max(320, Math.floor(viewport.h * 0.8)));
+
+  const defaultOffset = viewport.w < 640 ? 16 : 24;
+  const bLeft = bubblePos ? bubblePos.x : viewport.w - defaultOffset - bubbleSize.w;
+  const bTop = bubblePos ? bubblePos.y : viewport.h - defaultOffset - bubbleSize.h;
+  const bRight = bLeft + bubbleSize.w;
+  const bBottom = bTop + bubbleSize.h;
+  const bCenterX = bLeft + bubbleSize.w / 2;
+
+  const spaceAbove = bTop - gap - margin;
+  const spaceBelow = viewport.h - bBottom - gap - margin;
+
+  let top;
+  if (spaceAbove >= height) {
+    top = bTop - gap - height;
+  } else if (spaceBelow >= height) {
+    top = bBottom + gap;
+  } else if (spaceAbove >= spaceBelow) {
+    top = bTop - gap - height;
+  } else {
+    top = bBottom + gap;
+  }
+
+  let left = bCenterX >= viewport.w / 2 ? bRight - width : bLeft;
+
+  const maxLeft = Math.max(margin, viewport.w - width - margin);
+  const maxTop = Math.max(margin, viewport.h - height - margin);
+
+  return {
+    left: Math.round(Math.min(Math.max(margin, left), maxLeft)),
+    top: Math.round(Math.min(Math.max(margin, top), maxTop)),
+    width: Math.round(width),
+    height: Math.round(height),
+  };
+}
 
 function formatTime(iso) {
   if (!iso) return '';
@@ -34,6 +114,142 @@ function formatTime(iso) {
   if (isToday) return time;
   const date = d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' });
   return `${date} ${time}`;
+}
+
+function resolveMessageStatus(message) {
+  if (!message) return 'sent';
+  if (message.status === 'sending') return 'sending';
+  if (message.read_at || message.status === 'read') return 'read';
+  if (message.delivered_at || message.status === 'delivered') return 'delivered';
+  return 'sent';
+}
+
+function applyMessageReceipts(list, receipts, viewerRole) {
+  if (!receipts) return list;
+  const maxDeliveredId = Number(receipts.max_delivered_id || 0);
+  const maxReadId = Number(receipts.max_read_id || 0);
+  if (maxDeliveredId <= 0 && maxReadId <= 0) return list;
+
+  let changed = false;
+  const nowIso = new Date().toISOString();
+  const next = list.map((m) => {
+    if (m.sender_role !== viewerRole || typeof m.id !== 'number') return m;
+    if (maxReadId > 0 && m.id <= maxReadId && (!m.read_at || m.status !== 'read')) {
+      changed = true;
+      return {
+        ...m,
+        delivered_at: m.delivered_at || nowIso,
+        read_at: m.read_at || nowIso,
+        status: 'read',
+      };
+    }
+    if (
+      maxDeliveredId > 0 &&
+      m.id <= maxDeliveredId &&
+      !m.read_at &&
+      (!m.delivered_at || m.status !== 'delivered')
+    ) {
+      changed = true;
+      return {
+        ...m,
+        delivered_at: m.delivered_at || nowIso,
+        status: 'delivered',
+      };
+    }
+    return m;
+  });
+
+  return changed ? next : list;
+}
+
+// Indicador de estado tipo WhatsApp:
+// - sending: relojito gris (enviando)
+// - sent: 1 check gris (enviado al servidor)
+// - delivered: 2 checks grises (entregado al destinatario)
+// - read: 2 checks celestes (visto / leído)
+function MessageStatusChecks({ status, deliveredAt, readAt, variant = 'bubble' }) {
+  const isList = variant === 'list';
+  const mutedClass = isList ? 'text-gray-400' : 'text-slate-200/75';
+  const deliveredClass = isList ? 'text-gray-400' : 'text-slate-200/85';
+  const readClass = 'text-[#5ce1ff] drop-shadow-[0_0_2px_rgba(92,225,255,0.55)]';
+
+  if (status === 'sending') {
+    return (
+      <span
+        className={`inline-flex items-center shrink-0 ${mutedClass}`}
+        title="Enviando..."
+        aria-label="Enviando"
+      >
+        <svg
+          width={isList ? 12 : 13}
+          height={isList ? 12 : 13}
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <circle cx="8" cy="8" r="6" />
+          <path d="M8 4.8V8l2.2 1.4" />
+        </svg>
+      </span>
+    );
+  }
+
+  if (status === 'sent') {
+    return (
+      <span
+        className={`inline-flex items-center shrink-0 ${mutedClass}`}
+        title="Enviado"
+        aria-label="Enviado"
+      >
+        <svg
+          width={isList ? 13 : 14}
+          height={isList ? 10 : 11}
+          viewBox="0 0 16 12"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M2.5 6.4 6 9.9 13.5 2.3" />
+        </svg>
+      </span>
+    );
+  }
+
+  const isRead = status === 'read';
+  const label = isRead
+    ? readAt
+      ? `Visto ${formatTime(readAt)}`
+      : 'Visto'
+    : deliveredAt
+      ? `Entregado ${formatTime(deliveredAt)}`
+      : 'Entregado';
+
+  return (
+    <span
+      className={`inline-flex items-center shrink-0 ${isRead ? readClass : deliveredClass}`}
+      title={label}
+      aria-label={label}
+    >
+      <svg
+        width={isList ? 16 : 18}
+        height={isList ? 10 : 11}
+        viewBox="0 0 21 12"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={isRead ? '2.15' : '1.9'}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M1.5 6.4 5 9.9 12.5 2.3" />
+        <path d="M7.2 6.4 10.7 9.9 18.2 2.3" />
+      </svg>
+    </span>
+  );
 }
 
 export default function SupportChatWidget() {
@@ -67,14 +283,83 @@ export default function SupportChatWidget() {
   const [pushBusy, setPushBusy] = useState(false);
   const [pushFeedback, setPushFeedback] = useState('');
 
-  // Banner flotante temporal cuando llega un mensaje nuevo con el chat cerrado
+  // Aviso dentro del panel para Cesar SAdmin cuando entra mensaje de otra charla mientras ya está chateando
   const [incomingBanner, setIncomingBanner] = useState(null);
 
+  // Posición arrastrable de la burbuja flotante
+  const [bubblePos, setBubblePos] = useState(() => loadSavedBubblePos());
+  const [isDragging, setIsDragging] = useState(false);
+  const [bubbleSize, setBubbleSize] = useState({ w: 170, h: 52 });
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.innerHeight : 800,
+  }));
+
   const lastMessageIdRef = useRef(0);
-  const lastSummaryNotifIdRef = useRef(null);
+  const summaryInitializedRef = useRef(false);
+  const lastSummaryNotifIdRef = useRef(0);
+  const lastPlayedMsgIdRef = useRef(0);
+  const isOpenRef = useRef(false);
+  const skipNextOpenLoadRef = useRef(false);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
   const openConversationFromNotifRef = useRef(null);
+  const bubbleRef = useRef(null);
+  const dragRef = useRef(null);
+  const suppressClickRef = useRef(false);
+
+  useEffect(() => {
+    isOpenRef.current = isOpen;
+  }, [isOpen]);
+
+  // Preparar desbloqueo del sonido /agua-plop.mp3 en la primera interacción del usuario
+  useEffect(() => {
+    if (!enabled) return;
+    initNotificationAudioUnlock();
+  }, [enabled]);
+
+  // Reiniciar estado de seguimiento si cambia el usuario logueado
+  useEffect(() => {
+    summaryInitializedRef.current = false;
+    lastSummaryNotifIdRef.current = 0;
+    lastPlayedMsgIdRef.current = 0;
+    lastMessageIdRef.current = 0;
+  }, [user?.id]);
+
+  // Mantener la burbuja dentro de los límites visibles de la pantalla y actualizar viewport
+  useEffect(() => {
+    if (!enabled) return;
+
+    const syncBounds = () => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      setViewport({ w: vw, h: vh });
+
+      const rect = bubbleRef.current?.getBoundingClientRect();
+      const w = rect?.width || 170;
+      const h = rect?.height || 52;
+      setBubbleSize({ w, h });
+
+      setBubblePos((prev) => {
+        if (!prev) return null;
+        const clamped = clampBubblePos(prev.x, prev.y, w, h);
+        return clamped.x === prev.x && clamped.y === prev.y ? prev : clamped;
+      });
+    };
+
+    syncBounds();
+    window.addEventListener('resize', syncBounds);
+    return () => window.removeEventListener('resize', syncBounds);
+  }, [enabled, isOpen]);
+
+  const notifyIncomingMessage = useCallback((msgId) => {
+    const numericId = Number(msgId || 0);
+    if (numericId > 0 && numericId <= lastPlayedMsgIdRef.current) return;
+    if (numericId > 0) {
+      lastPlayedMsgIdRef.current = numericId;
+    }
+    playNotificationSound();
+  }, []);
 
   const scrollToBottom = useCallback(() => {
     requestAnimationFrame(() => {
@@ -82,18 +367,37 @@ export default function SupportChatWidget() {
     });
   }, []);
 
+  const activeConversationIdRef = useRef(activeConversationId);
+  const pendingClientRef = useRef(pendingClient);
+
+  useEffect(() => {
+    activeConversationIdRef.current = activeConversationId;
+  }, [activeConversationId]);
+
+  useEffect(() => {
+    pendingClientRef.current = pendingClient;
+  }, [pendingClient]);
+
   // Marcar conversación como leída
-  const markConversationRead = useCallback(async (convId) => {
-    if (!convId) return;
-    try {
-      await api.post(`/support-chat/conversations/${convId}/read`);
-      setConversations((prev) =>
-        prev.map((c) => (c.id === convId ? { ...c, unread_count: 0 } : c))
-      );
-    } catch {
-      /* silencioso */
-    }
-  }, []);
+  const markConversationRead = useCallback(
+    async (convId) => {
+      if (!convId) return;
+      try {
+        await api.post(`/support-chat/conversations/${convId}/read`);
+        setConversations((prev) => {
+          const next = prev.map((c) => (c.id === convId ? { ...c, unread_count: 0 } : c));
+          setTotalUnread(next.reduce((sum, c) => sum + Number(c.unread_count || 0), 0));
+          return next;
+        });
+        if (isClient) {
+          setTotalUnread(0);
+        }
+      } catch {
+        /* silencioso */
+      }
+    },
+    [isClient]
+  );
 
   // Cargar lista de conversaciones
   const fetchConversations = useCallback(async () => {
@@ -121,7 +425,7 @@ export default function SupportChatWidget() {
     }
   }, [isAgent]);
 
-  // Cargar mensajes (inicial o incremental con after_id)
+  // Cargar mensajes (inicial o incremental con after_id) + actualizar estados de entrega/lectura
   const fetchMessages = useCallback(
     async (convId, { incremental = false } = {}) => {
       if (!convId) return;
@@ -132,26 +436,51 @@ export default function SupportChatWidget() {
           params: afterId > 0 ? { after_id: afterId } : undefined,
         });
         const incoming = Array.isArray(data?.messages) ? data.messages : [];
+        const receipts = data?.receipts || null;
 
         if (!incremental) {
-          setMessages(incoming);
-          lastMessageIdRef.current = incoming.length > 0 ? incoming[incoming.length - 1].id : 0;
+          setMessages(applyMessageReceipts(incoming, receipts, chatRole));
+          lastMessageIdRef.current = incoming.length > 0 ? Number(incoming[incoming.length - 1].id) : 0;
+          const oppositeMsgs = incoming.filter((m) => m.sender_role !== chatRole);
+          if (oppositeMsgs.length > 0) {
+            const maxOppositeId = Math.max(...oppositeMsgs.map((m) => Number(m.id)));
+            lastSummaryNotifIdRef.current = Math.max(lastSummaryNotifIdRef.current, maxOppositeId);
+            lastPlayedMsgIdRef.current = Math.max(lastPlayedMsgIdRef.current, maxOppositeId);
+          }
           scrollToBottom();
           markConversationRead(convId);
-        } else if (incoming.length > 0) {
-          setMessages((prev) => {
-            const existingIds = new Set(prev.map((m) => m.id));
-            const uniqueNew = incoming.filter((m) => !existingIds.has(m.id));
-            if (uniqueNew.length === 0) return prev;
-            const hasFromOpposite = uniqueNew.some((m) => m.sender_role !== chatRole);
-            if (hasFromOpposite) {
-              playNotificationBeep();
+        } else {
+          const prevLastId = lastMessageIdRef.current;
+          const fresh = incoming.filter((m) => Number(m.id) > prevLastId);
+          if (fresh.length > 0) {
+            lastMessageIdRef.current = Math.max(...fresh.map((m) => Number(m.id)));
+          }
+
+          if (fresh.length > 0 || receipts) {
+            setMessages((prev) => {
+              let next = prev;
+              if (fresh.length > 0) {
+                const existingIds = new Set(prev.map((m) => m.id));
+                const toAppend = fresh.filter((m) => !existingIds.has(m.id));
+                if (toAppend.length > 0) {
+                  next = [...prev, ...toAppend];
+                }
+              }
+              return applyMessageReceipts(next, receipts, chatRole);
+            });
+          }
+
+          if (fresh.length > 0) {
+            const oppositeMsgs = fresh.filter((m) => m.sender_role !== chatRole);
+            if (oppositeMsgs.length > 0) {
+              const maxOppositeId = Math.max(...oppositeMsgs.map((m) => Number(m.id)));
+              summaryInitializedRef.current = true;
+              lastSummaryNotifIdRef.current = Math.max(lastSummaryNotifIdRef.current, maxOppositeId);
+              notifyIncomingMessage(maxOppositeId);
               markConversationRead(convId);
             }
-            return [...prev, ...uniqueNew];
-          });
-          lastMessageIdRef.current = incoming[incoming.length - 1].id;
-          scrollToBottom();
+            scrollToBottom();
+          }
         }
       } catch {
         if (!incremental) setErrorMsg('No se pudieron cargar los mensajes.');
@@ -159,7 +488,7 @@ export default function SupportChatWidget() {
         if (!incremental) setLoadingMessages(false);
       }
     },
-    [chatRole, markConversationRead, scrollToBottom]
+    [chatRole, markConversationRead, notifyIncomingMessage, scrollToBottom]
   );
 
   // Abrir una conversación específica
@@ -199,11 +528,15 @@ export default function SupportChatWidget() {
     [conversations, selectConversation]
   );
 
-  // Abrir desde notificación push o query param ?openSupportChat=
+  // Abrir desde notificación push, respuesta entrante o query param ?openSupportChat=
   const openFromNotification = useCallback(
     async (convId) => {
+      if (!isOpenRef.current) {
+        skipNextOpenLoadRef.current = true;
+      }
       setIsOpen(true);
       setIncomingBanner(null);
+      if (isAgent) setAgentTab('chats');
       const list = await fetchConversations();
       if (isAgent) fetchClients();
       if (convId && Number(convId) > 0) {
@@ -278,33 +611,57 @@ export default function SupportChatWidget() {
     };
   }, [isAgent, pushSupported]);
 
-  // Polling ligero de resumen (cuando el chat está cerrado o para badges en segundo plano)
+  // Polling ligero de resumen: detecta respuestas nuevas, reproduce /agua-plop.mp3 y abre la ventana sola
   useEffect(() => {
     if (!enabled) return;
 
     const pollSummary = async () => {
-      if (document.hidden) return;
       try {
         const { data } = await api.get('/support-chat/summary');
         const unread = Number(data?.total_unread || 0);
         setTotalUnread(unread);
 
-        if (isClient && data?.conversation_id && !activeConversationId) {
+        if (isClient && data?.conversation_id && !activeConversationIdRef.current) {
           setActiveConversationId(data.conversation_id);
         }
 
         const latest = isAgent ? data?.latest_client_message : data?.latest_agent_message;
-        if (latest?.id) {
-          if (lastSummaryNotifIdRef.current === null) {
-            lastSummaryNotifIdRef.current = latest.id;
-          } else if (latest.id > lastSummaryNotifIdRef.current) {
-            lastSummaryNotifIdRef.current = latest.id;
-            if (!isOpen) {
-              playNotificationBeep();
+        const latestId = Number(latest?.id || 0);
+
+        if (!summaryInitializedRef.current) {
+          summaryInitializedRef.current = true;
+          lastSummaryNotifIdRef.current = latestId;
+          if (latestId > 0) {
+            lastPlayedMsgIdRef.current = Math.max(lastPlayedMsgIdRef.current, latestId);
+          }
+          return;
+        }
+
+        if (latestId > lastSummaryNotifIdRef.current) {
+          lastSummaryNotifIdRef.current = latestId;
+          const targetConvId = latest?.conversation_id || data?.conversation_id || null;
+          notifyIncomingMessage(latestId);
+
+          if (!isOpenRef.current) {
+            // Abrir automáticamente la ventana del chat al recibir una respuesta o mensaje nuevo
+            openConversationFromNotifRef.current?.(targetConvId);
+          } else if (isClient) {
+            if (targetConvId && targetConvId === activeConversationIdRef.current) {
+              fetchMessages(targetConvId, { incremental: true });
+            } else {
+              openConversationFromNotifRef.current?.(targetConvId);
+            }
+          } else if (isAgent) {
+            fetchConversations();
+            if (targetConvId && targetConvId === activeConversationIdRef.current) {
+              fetchMessages(targetConvId, { incremental: true });
+            } else if (!activeConversationIdRef.current && !pendingClientRef.current) {
+              openConversationFromNotifRef.current?.(targetConvId);
+            } else {
               setIncomingBanner({
-                title: isAgent ? `Nueva charla: ${latest.client_name || 'Cliente'}` : 'Respuesta de Soporte',
-                body: latest.body || 'Tenés un mensaje nuevo',
-                conversationId: latest.conversation_id || data?.conversation_id || null,
+                title: `Nuevo mensaje de ${latest?.client_name || 'Cliente'}`,
+                body: latest?.body || 'Tenés un mensaje nuevo',
+                conversationId: targetConvId,
               });
             }
           }
@@ -315,7 +672,7 @@ export default function SupportChatWidget() {
     };
 
     pollSummary();
-    const timer = setInterval(pollSummary, isOpen ? 10000 : 8000);
+    const timer = setInterval(pollSummary, isOpen ? 8000 : 5000);
     const onVis = () => {
       if (!document.hidden) pollSummary();
     };
@@ -325,11 +682,16 @@ export default function SupportChatWidget() {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [enabled, isAgent, isClient, isOpen, activeConversationId]);
+  }, [enabled, isAgent, isClient, isOpen, fetchConversations, fetchMessages, notifyIncomingMessage]);
 
-  // Al abrir el panel, cargar conversaciones y mensajes
+  // Al abrir el panel manualmente, cargar conversaciones y mensajes
   useEffect(() => {
     if (!enabled || !isOpen) return;
+
+    if (skipNextOpenLoadRef.current) {
+      skipNextOpenLoadRef.current = false;
+      return;
+    }
 
     let cancelled = false;
     (async () => {
@@ -338,7 +700,7 @@ export default function SupportChatWidget() {
       if (isAgent) {
         fetchClients();
       } else if (isClient) {
-        const myConvId = list[0]?.id || activeConversationId;
+        const myConvId = list[0]?.id || activeConversationIdRef.current;
         if (myConvId) {
           setActiveConversationId(myConvId);
           lastMessageIdRef.current = 0;
@@ -378,28 +740,45 @@ export default function SupportChatWidget() {
     };
   }, [enabled, isOpen, isAgent, activeConversationId, fetchMessages, fetchConversations]);
 
-  // Enviar mensaje
+  // Enviar mensaje (con estado optimista "sending" -> "sent")
   const handleSend = async (e) => {
     e?.preventDefault();
     const body = draft.trim();
     if (!body || sending) return;
 
+    const canSend =
+      Boolean(activeConversationId) || isClient || (isAgent && Boolean(pendingClient));
+    if (!canSend) return;
+
+    const tempId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const optimisticMsg = {
+      id: tempId,
+      conversation_id: activeConversationId,
+      sender_role: chatRole,
+      body,
+      status: 'sending',
+      delivered_at: null,
+      read_at: null,
+      created_at: new Date().toISOString(),
+    };
+
     setSending(true);
     setErrorMsg('');
+    setDraft('');
+    setMessages((prev) => [...prev, optimisticMsg]);
+    scrollToBottom();
+
     try {
       let res;
       if (activeConversationId) {
         res = await api.post(`/support-chat/conversations/${activeConversationId}/messages`, { body });
       } else if (isClient) {
         res = await api.post('/support-chat/messages', { body });
-      } else if (isAgent && pendingClient) {
+      } else {
         res = await api.post('/support-chat/messages', {
           client_user_id: pendingClient.id,
           body,
         });
-      } else {
-        setSending(false);
-        return;
       }
 
       const newConv = res.data?.conversation;
@@ -411,15 +790,22 @@ export default function SupportChatWidget() {
       }
 
       if (newMsg) {
-        setMessages((prev) => (prev.some((m) => m.id === newMsg.id) ? prev : [...prev, newMsg]));
-        lastMessageIdRef.current = Math.max(lastMessageIdRef.current, newMsg.id);
+        setMessages((prev) => {
+          const withoutTemp = prev.filter((m) => m.id !== tempId);
+          if (withoutTemp.some((m) => m.id === newMsg.id)) return withoutTemp;
+          return [...withoutTemp, newMsg];
+        });
+        lastMessageIdRef.current = Math.max(lastMessageIdRef.current, Number(newMsg.id));
         scrollToBottom();
+      } else {
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
       }
 
-      setDraft('');
       fetchConversations();
       if (isAgent) fetchClients();
     } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      setDraft((prev) => prev || body);
       setErrorMsg(err.response?.data?.message || 'No se pudo enviar el mensaje.');
     } finally {
       setSending(false);
@@ -474,6 +860,88 @@ export default function SupportChatWidget() {
     }
   };
 
+  const handleBubblePointerDown = (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const el = bubbleRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startLeft: rect.left,
+      startTop: rect.top,
+      width: rect.width,
+      height: rect.height,
+      moved: false,
+      lastPos: { x: Math.round(rect.left), y: Math.round(rect.top) },
+    };
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      /* silencioso */
+    }
+  };
+
+  const handleBubblePointerMove = (e) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startClientX;
+    const dy = e.clientY - drag.startClientY;
+
+    if (!drag.moved) {
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+      drag.moved = true;
+      setIsDragging(true);
+    }
+
+    const nextPos = clampBubblePos(
+      drag.startLeft + dx,
+      drag.startTop + dy,
+      drag.width,
+      drag.height
+    );
+    drag.lastPos = nextPos;
+    setBubblePos(nextPos);
+  };
+
+  const finishBubbleDrag = (e) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      /* silencioso */
+    }
+
+    if (drag.moved) {
+      suppressClickRef.current = true;
+      setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 120);
+      try {
+        localStorage.setItem(BUBBLE_POS_STORAGE_KEY, JSON.stringify(drag.lastPos));
+      } catch {
+        /* silencioso */
+      }
+    }
+
+    dragRef.current = null;
+    setIsDragging(false);
+  };
+
+  const handleBubbleClick = () => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    setIsOpen((prev) => !prev);
+    setIncomingBanner(null);
+  };
+
   if (!enabled) return null;
 
   const activeConversation = conversations.find((c) => c.id === activeConversationId) || null;
@@ -497,44 +965,22 @@ export default function SupportChatWidget() {
   });
 
   const agentShowingThread = isAgent && Boolean(activeConversationId || pendingClient);
+  const panelRect = isOpen
+    ? computeChatPanelRect({ isAgent, bubblePos, bubbleSize, viewport })
+    : null;
 
   return (
-    <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 flex flex-col items-end gap-2">
-      {/* Aviso flotante cuando llega un mensaje y la burbuja está cerrada */}
-      {!isOpen && incomingBanner && (
+    <>
+      {/* Ventana del chat abierta (posicionada dinámicamente cerca de la burbuja sin salirse de pantalla) */}
+      {isOpen && panelRect && (
         <div
-          onClick={() => openFromNotification(incomingBanner.conversationId)}
-          className="max-w-xs cursor-pointer bg-gray-900 border border-indigo-400/50 text-white rounded-2xl px-4 py-3 shadow-2xl flex items-start gap-3 hover:border-indigo-300 transition"
-        >
-          <div className="w-8 h-8 rounded-full bg-indigo-600/30 text-indigo-300 flex items-center justify-center shrink-0 mt-0.5">
-            <FiMessageCircle size={16} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-xs font-bold text-indigo-300 truncate">{incomingBanner.title}</div>
-            <div className="text-xs text-gray-200 line-clamp-2 mt-0.5">{incomingBanner.body}</div>
-          </div>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setIncomingBanner(null);
-            }}
-            className="text-gray-400 hover:text-white p-0.5"
-            aria-label="Cerrar aviso"
-          >
-            <FiX size={14} />
-          </button>
-        </div>
-      )}
-
-      {/* Ventana del chat abierta */}
-      {isOpen && (
-        <div
-          className={`bg-gray-900/95 backdrop-blur-md border border-indigo-500/30 rounded-2xl shadow-2xl flex flex-col overflow-hidden ${
-            isAgent
-              ? 'w-[calc(100vw-2rem)] sm:w-[700px] h-[560px] max-h-[82vh]'
-              : 'w-[calc(100vw-2rem)] sm:w-[390px] h-[520px] max-h-[80vh]'
-          }`}
+          style={{
+            left: `${panelRect.left}px`,
+            top: `${panelRect.top}px`,
+            width: `${panelRect.width}px`,
+            height: `${panelRect.height}px`,
+          }}
+          className="fixed z-[51] bg-gray-900/95 backdrop-blur-md border border-indigo-500/30 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
         >
           {/* Header */}
           <div className="bg-gradient-to-r from-indigo-900/90 to-purple-900/90 border-b border-indigo-500/30 px-4 py-3 flex items-center justify-between gap-2 shrink-0">
@@ -614,6 +1060,29 @@ export default function SupportChatWidget() {
                 type="button"
                 onClick={() => setPushFeedback('')}
                 className="text-indigo-300 hover:text-white"
+              >
+                <FiX size={13} />
+              </button>
+            </div>
+          )}
+
+          {isAgent && incomingBanner && (
+            <div
+              onClick={() => openFromNotification(incomingBanner.conversationId)}
+              className="bg-emerald-950/85 hover:bg-emerald-900/80 border-b border-emerald-500/40 px-4 py-2 text-xs text-emerald-100 flex items-center justify-between gap-2 shrink-0 cursor-pointer transition"
+            >
+              <div className="min-w-0 flex-1 truncate">
+                <span className="font-bold text-emerald-300">{incomingBanner.title}:</span>{' '}
+                <span>{incomingBanner.body}</span>
+              </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIncomingBanner(null);
+                }}
+                className="text-emerald-300 hover:text-white shrink-0"
+                aria-label="Cerrar aviso"
               >
                 <FiX size={13} />
               </button>
@@ -705,8 +1174,13 @@ export default function SupportChatWidget() {
                                 </span>
                               </div>
                             </div>
-                            <div className="text-[11px] text-gray-400 truncate">
-                              {conv.last_message_preview || 'Sin mensajes'}
+                            <div className="text-[11px] text-gray-400 flex items-center gap-1 min-w-0">
+                              {conv.last_message_sender_role === 'agent' && conv.last_message_status && (
+                                <MessageStatusChecks status={conv.last_message_status} variant="list" />
+                              )}
+                              <span className="truncate">
+                                {conv.last_message_preview || 'Sin mensajes'}
+                              </span>
                             </div>
                           </button>
                         );
@@ -807,7 +1281,13 @@ export default function SupportChatWidget() {
                                   }`}
                                 >
                                   <span>{formatTime(m.created_at)}</span>
-                                  {mine && m.read_at && <FiCheck size={11} title="Leído" />}
+                                  {mine && (
+                                    <MessageStatusChecks
+                                      status={resolveMessageStatus(m)}
+                                      deliveredAt={m.delivered_at}
+                                      readAt={m.read_at}
+                                    />
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -891,7 +1371,13 @@ export default function SupportChatWidget() {
                             }`}
                           >
                             <span>{formatTime(m.created_at)}</span>
-                            {mine && m.read_at && <FiCheck size={11} title="Leído" />}
+                            {mine && (
+                              <MessageStatusChecks
+                                status={resolveMessageStatus(m)}
+                                deliveredAt={m.delivered_at}
+                                readAt={m.read_at}
+                              />
+                            )}
                           </div>
                         </div>
                       </div>
@@ -934,14 +1420,29 @@ export default function SupportChatWidget() {
         </div>
       )}
 
-      {/* Burbuja flotante */}
+      {/* Burbuja flotante arrastrable */}
       <button
+        ref={bubbleRef}
         type="button"
-        onClick={() => {
-          setIsOpen((prev) => !prev);
-          setIncomingBanner(null);
-        }}
-        className={`relative group flex items-center gap-2 rounded-full px-4 py-3.5 text-white font-semibold shadow-2xl transition-all hover:scale-105 cursor-pointer ${
+        onPointerDown={handleBubblePointerDown}
+        onPointerMove={handleBubblePointerMove}
+        onPointerUp={finishBubbleDrag}
+        onPointerCancel={finishBubbleDrag}
+        onDragStart={(e) => e.preventDefault()}
+        onClick={handleBubbleClick}
+        style={
+          bubblePos
+            ? { left: `${bubblePos.x}px`, top: `${bubblePos.y}px` }
+            : undefined
+        }
+        title="Clic para abrir • Arrastrá para mover por la pantalla"
+        className={`fixed z-50 group flex items-center gap-2 rounded-full px-4 py-3.5 text-white font-semibold shadow-2xl touch-none select-none ${
+          bubblePos ? '' : 'bottom-4 right-4 sm:bottom-6 sm:right-6'
+        } ${
+          isDragging
+            ? 'scale-105 cursor-grabbing ring-2 ring-white/40'
+            : 'transition-transform hover:scale-105 cursor-grab'
+        } ${
           isAgent
             ? 'bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-500 hover:to-indigo-500 shadow-emerald-500/30'
             : 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 shadow-indigo-500/35'
@@ -949,13 +1450,13 @@ export default function SupportChatWidget() {
         aria-label={isAgent ? 'Abrir chat de soporte con clientes' : 'Abrir soporte en vivo'}
       >
         {totalUnread > 0 && (
-          <span className="absolute -top-1 -right-1 flex h-6 min-w-[24px] items-center justify-center rounded-full bg-red-600 px-1.5 text-xs font-extrabold text-white ring-2 ring-gray-900 animate-bounce">
+          <span className="absolute -top-1 -right-1 flex h-6 min-w-[24px] items-center justify-center rounded-full bg-red-600 px-1.5 text-xs font-extrabold text-white ring-2 ring-gray-900 animate-bounce pointer-events-none">
             {totalUnread > 99 ? '99+' : totalUnread}
           </span>
         )}
         {isAgent && pushSupported && !pushSubscribed && totalUnread === 0 && (
           <span
-            className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 rounded-full bg-amber-400 ring-2 ring-gray-900"
+            className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 rounded-full bg-amber-400 ring-2 ring-gray-900 pointer-events-none"
             title="Activá las notificaciones push dentro del chat"
           />
         )}
@@ -963,7 +1464,12 @@ export default function SupportChatWidget() {
         <span className="hidden sm:inline text-sm">
           {isAgent ? 'Chat Clientes' : 'Soporte en vivo'}
         </span>
+        <FiMove
+          size={13}
+          className="hidden sm:inline opacity-65 group-hover:opacity-100 transition-opacity"
+          aria-hidden="true"
+        />
       </button>
-    </div>
+    </>
   );
 }

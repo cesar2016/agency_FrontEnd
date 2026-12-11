@@ -100,7 +100,87 @@ export async function unsubscribeFromSupportPush() {
   }
 }
 
-export function playNotificationBeep() {
+const NOTIFICATION_SOUND_URL = '/agua-plop.mp3';
+
+let notificationAudio = null;
+let audioUnlocked = false;
+let unlockInFlight = false;
+let soundRequested = false;
+let unlockListenersAttached = false;
+
+function getNotificationAudio() {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
+  if (!notificationAudio) {
+    notificationAudio = new Audio(NOTIFICATION_SOUND_URL);
+    notificationAudio.preload = 'auto';
+    notificationAudio.addEventListener('ended', () => {
+      soundRequested = false;
+    });
+  }
+  return notificationAudio;
+}
+
+export function unlockNotificationSound(onUnlocked) {
+  if (audioUnlocked || unlockInFlight || soundRequested) {
+    if (audioUnlocked && onUnlocked) onUnlocked();
+    return;
+  }
+  const audio = getNotificationAudio();
+  if (!audio) return;
+
+  unlockInFlight = true;
+  try {
+    audio.muted = true;
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise
+        .then(() => {
+          audioUnlocked = true;
+          unlockInFlight = false;
+          if (!soundRequested) {
+            audio.pause();
+            audio.currentTime = 0;
+          }
+          audio.muted = false;
+          if (onUnlocked) onUnlocked();
+        })
+        .catch(() => {
+          audio.muted = false;
+          unlockInFlight = false;
+        });
+    } else {
+      audioUnlocked = true;
+      unlockInFlight = false;
+      if (!soundRequested) {
+        audio.pause();
+        audio.currentTime = 0;
+      }
+      audio.muted = false;
+      if (onUnlocked) onUnlocked();
+    }
+  } catch {
+    audio.muted = false;
+    unlockInFlight = false;
+  }
+}
+
+export function initNotificationAudioUnlock() {
+  if (typeof window === 'undefined' || audioUnlocked || unlockListenersAttached) return;
+  unlockListenersAttached = true;
+
+  const events = ['pointerdown', 'keydown', 'touchstart'];
+  const detach = () => {
+    events.forEach((evt) => window.removeEventListener(evt, handleGesture));
+    unlockListenersAttached = false;
+  };
+  const handleGesture = () => {
+    unlockNotificationSound(detach);
+  };
+
+  events.forEach((evt) => window.addEventListener(evt, handleGesture, { passive: true }));
+}
+
+function playFallbackBeep() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
@@ -123,3 +203,37 @@ export function playNotificationBeep() {
     /* AudioContext bloqueado antes de interacción: ignorar */
   }
 }
+
+export function playNotificationSound() {
+  const audio = getNotificationAudio();
+  if (!audio) {
+    playFallbackBeep();
+    return;
+  }
+
+  try {
+    soundRequested = true;
+    audio.muted = false;
+    audio.volume = 1;
+    audio.currentTime = 0;
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise
+        .then(() => {
+          audioUnlocked = true;
+        })
+        .catch(() => {
+          soundRequested = false;
+          playFallbackBeep();
+        });
+    } else {
+      audioUnlocked = true;
+    }
+  } catch {
+    soundRequested = false;
+    playFallbackBeep();
+  }
+}
+
+export const playNotificationBeep = playNotificationSound;
+

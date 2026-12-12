@@ -7,7 +7,13 @@ export default function TermsModal() {
   const [accepting, setAccepting] = useState(false);
   const [error, setError] = useState(null);
 
-  if (loading || !user || user.accepted_terms) {
+  if (
+    loading ||
+    !user ||
+    user.is_active === false ||
+    user.rental_status === 'expired_grace_period' ||
+    user.accepted_terms
+  ) {
     return null;
   }
 

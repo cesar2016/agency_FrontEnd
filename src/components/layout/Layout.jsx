@@ -1,10 +1,27 @@
 import { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import { Outlet, Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { isTucumanDirectUser } from '../../utils/tucumanDirectUser';
 import SupportChatWidget from '../SupportChatWidget';
-import { FiLogOut, FiDollarSign, FiTrendingUp, FiHome, FiCheckCircle, FiMenu, FiX, FiList, FiGrid, FiChevronDown, FiUsers, FiPercent, FiAlertTriangle, FiShield } from 'react-icons/fi';
+import {
+  FiLogOut,
+  FiDollarSign,
+  FiTrendingUp,
+  FiHome,
+  FiCheckCircle,
+  FiMenu,
+  FiX,
+  FiList,
+  FiGrid,
+  FiChevronDown,
+  FiUsers,
+  FiPercent,
+  FiAlertTriangle,
+  FiShield,
+  FiLock,
+  FiMessageCircle,
+  FiRefreshCw,
+} from 'react-icons/fi';
 
 const SCRAPER_LINKS = [
   { to: '/scraper-dashboard/scrapear.html', label: 'Scraper' },
@@ -13,7 +30,7 @@ const SCRAPER_LINKS = [
 ];
 
 export default function Layout() {
-  const { user, logout } = useAuth();
+  const { user, logout, fetchUser } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const roles = Array.isArray(user?.roles) ? user.roles : [];
@@ -23,8 +40,15 @@ export default function Layout() {
   const homePath = isTucumanDirectUser(user) ? '/bet' : '/';
   const [menuOpen, setMenuOpen] = useState(false);
   const [scraperOpen, setScraperOpen] = useState(false);
+  const [checkingStatus, setCheckingStatus] = useState(false);
+  const [statusFeedback, setStatusFeedback] = useState('');
   const scraperRef = useRef(null);
   const scraperActive = SCRAPER_LINKS.some((sl) => location.pathname.startsWith(sl.to));
+
+  const isDisabled = user?.is_active === false;
+  const isExpiredRental = user?.rental_status === 'expired_grace_period';
+  const isBlocked = Boolean(user && (isDisabled || isExpiredRental));
+  const hasSupportChat = user?.support_chat_role === 'client';
 
   useEffect(() => {
     const handleClick = (e) => {
@@ -36,10 +60,208 @@ export default function Layout() {
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
 
+  // Mientras la cuenta esté bloqueada, consultamos periódicamente /me para desbloquear automáticamente si fue reactivada
+  useEffect(() => {
+    if (!isBlocked) {
+      setStatusFeedback('');
+      return undefined;
+    }
+
+    const refreshIfVisible = () => {
+      if (!document.hidden) {
+        fetchUser();
+      }
+    };
+
+    const timer = setInterval(refreshIfVisible, 20000);
+    document.addEventListener('visibilitychange', refreshIfVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+    };
+  }, [isBlocked, fetchUser]);
+
   const handleLogout = async () => {
     await logout();
     navigate('/login');
   };
+
+  const handleCheckStatus = async () => {
+    setCheckingStatus(true);
+    setStatusFeedback('');
+    try {
+      const updated = await fetchUser();
+      if (updated && (updated.is_active === false || updated.rental_status === 'expired_grace_period')) {
+        setStatusFeedback(
+          updated.is_active === false
+            ? 'Tu cuenta todavía figura inhabilitada.'
+            : 'Tu plazo de servicio todavía figura vencido.'
+        );
+      }
+    } finally {
+      setCheckingStatus(false);
+    }
+  };
+
+  const handleOpenSupportChat = () => {
+    window.dispatchEvent(new CustomEvent('open-support-chat'));
+  };
+
+  if (isBlocked) {
+    const isSuspendedForPayment = isDisabled && isExpiredRental;
+    const isGracePeriod = !isDisabled && isExpiredRental;
+
+    const badgeText = isSuspendedForPayment
+      ? 'Cuenta suspendida'
+      : isGracePeriod
+        ? 'Plazo vencido'
+        : 'Cuenta inhabilitada';
+
+    const titleText = isSuspendedForPayment
+      ? 'Cuenta suspendida por falta de pago'
+      : isGracePeriod
+        ? 'Aviso Importante'
+        : 'Cuenta inhabilitada';
+
+    return (
+      <div className="min-h-screen flex flex-col">
+        <nav className="relative z-10 bg-gray-900/80 backdrop-blur-sm border-b border-red-500/25 px-4 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <img src="/logo.png" alt="Agencia" className="h-8 w-auto" />
+            <span className="text-xl font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent">
+              AGENCIA
+            </span>
+          </div>
+          <div className="flex items-center gap-2 sm:gap-3">
+            <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-red-500/15 border border-red-500/40 px-2.5 py-0.5 text-[11px] font-semibold text-red-300">
+              {badgeText}
+            </span>
+            <span className="text-xs sm:text-sm text-indigo-300 font-medium max-w-[120px] sm:max-w-none truncate" title={user?.name}>
+              {user?.name}
+            </span>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="flex items-center gap-1 text-sm text-gray-400 hover:text-red-400 transition p-1 cursor-pointer"
+              title="Cerrar sesión"
+            >
+              <FiLogOut size={16} />
+            </button>
+          </div>
+        </nav>
+
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-6 pb-24">
+          <div
+            className={`w-full max-w-lg rounded-2xl border p-6 sm:p-8 text-center shadow-2xl backdrop-blur-sm ${
+              isExpiredRental
+                ? 'bg-red-950/75 border-red-500/60 shadow-[0_0_50px_rgba(239,68,68,0.22)]'
+                : 'bg-gray-900/90 border-amber-500/45 shadow-[0_0_50px_rgba(245,158,11,0.16)]'
+            }`}
+          >
+            <div className="flex justify-center mb-4">
+              <span
+                className={`inline-flex h-16 w-16 items-center justify-center rounded-2xl border ${
+                  isExpiredRental
+                    ? 'bg-red-500/15 border-red-400/40 text-yellow-400'
+                    : 'bg-amber-500/15 border-amber-400/40 text-amber-300'
+                }`}
+              >
+                {isExpiredRental ? <FiAlertTriangle size={34} /> : <FiLock size={32} />}
+              </span>
+            </div>
+
+            <div className="mb-2">
+              <span
+                className={`inline-block rounded-full px-3 py-0.5 text-[11px] font-bold uppercase tracking-wider border ${
+                  isExpiredRental
+                    ? 'bg-red-500/20 text-red-200 border-red-400/40'
+                    : 'bg-amber-500/20 text-amber-200 border-amber-400/40'
+                }`}
+              >
+                {badgeText}
+              </span>
+            </div>
+
+            <h2 className="text-white font-bold text-2xl mb-3">{titleText}</h2>
+
+            <p className="text-gray-200 text-sm sm:text-base leading-relaxed mb-6">
+              {isSuspendedForPayment ? (
+                hasSupportChat ? (
+                  <>
+                    Estimado <strong>{user?.name}</strong>, tu cuenta se encuentra inhabilitada porque el plazo de uso de la plataforma está vencido. Para reactivar tu acceso, generá tu pago y compártenos el comprobante mediante el <strong>chat de atención</strong>. Desde ya muchas gracias.
+                  </>
+                ) : (
+                  <>
+                    Estimado <strong>{user?.name}</strong>, tu cuenta se encuentra inhabilitada porque el plazo de uso de la plataforma está vencido. Por favor, comunicate con tu administrador para regularizar tu acceso.
+                  </>
+                )
+              ) : isGracePeriod ? (
+                <>
+                  Estimado <strong>{user?.name}</strong>, tu plazo de uso de la plataforma se encuentra vencido, por eso genera tu pago y compártenos el comprobante antes de las 8 am para no suspender tu cuenta. Desde ya muchas gracias.
+                </>
+              ) : hasSupportChat ? (
+                <>
+                  Estimado <strong>{user?.name}</strong>, tu cuenta se encuentra actualmente inhabilitada y no podés utilizar la plataforma. Si necesitás consultar el motivo o solicitar la reactivación, escribinos mediante el <strong>chat de atención</strong>.
+                </>
+              ) : isPasador ? (
+                <>
+                  Estimado <strong>{user?.name}</strong>, tu cuenta se encuentra actualmente inhabilitada y no podés utilizar la plataforma. Por favor, comunicate con tu administrador para consultar el motivo o solicitar la reactivación.
+                </>
+              ) : (
+                <>
+                  Estimado <strong>{user?.name}</strong>, tu cuenta se encuentra actualmente inhabilitada y no podés utilizar la plataforma. Comunicate con administración para más información.
+                </>
+              )}
+            </p>
+
+            {hasSupportChat && (
+              <div className="mb-4 space-y-2">
+                <button
+                  type="button"
+                  onClick={handleOpenSupportChat}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-semibold py-3 px-5 shadow-lg shadow-indigo-500/25 transition cursor-pointer"
+                >
+                  <FiMessageCircle size={18} />
+                  Abrir chat de atención
+                </button>
+                <p className="text-xs text-indigo-200/80">
+                  El chat de atención está siempre disponible en esta pantalla para ayudarte.
+                </p>
+              </div>
+            )}
+
+            {statusFeedback && (
+              <div className="mb-4 rounded-lg bg-black/30 border border-white/10 px-3 py-2 text-xs text-gray-300">
+                {statusFeedback}
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-2 border-t border-white/10">
+              <button
+                type="button"
+                onClick={handleCheckStatus}
+                disabled={checkingStatus}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-gray-100 text-sm font-medium py-2.5 px-4 transition disabled:opacity-50 cursor-pointer"
+              >
+                <FiRefreshCw size={15} className={checkingStatus ? 'animate-spin' : ''} />
+                {checkingStatus ? 'Verificando...' : 'Verificar estado'}
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-black/30 hover:bg-black/45 border border-white/10 text-gray-300 hover:text-white text-sm font-medium py-2.5 px-4 transition cursor-pointer"
+              >
+                <FiLogOut size={15} />
+                Cerrar sesión
+              </button>
+            </div>
+          </div>
+        </main>
+
+        <SupportChatWidget />
+      </div>
+    );
+  }
 
   const links = [
     { to: homePath, label: 'Apuestas', icon: FiHome },
@@ -57,27 +279,8 @@ export default function Layout() {
     ] : []),
   ];
 
-  const [showPaymentAlert, setShowPaymentAlert] = useState(true);
-
-  useEffect(() => {
-    // Si cambian de ruta en mobile/desktop (al ser SPA), asegurarse de que vuelve a salir y los interrumpe
-    setShowPaymentAlert(true);
-  }, [location.pathname]);
-
   return (
     <div className="min-h-screen flex flex-col">
-      {user?.rental_status === 'expired_grace_period' && showPaymentAlert && createPortal(
-        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="bg-red-900 border border-red-500 rounded-2xl w-full max-w-md shadow-2xl p-6 text-center shadow-[0_0_50px_rgba(239,68,68,0.3)]">
-            <FiAlertTriangle className="text-yellow-400 mx-auto mb-4" size={56} />
-            <h3 className="text-white font-bold text-2xl mb-3">Aviso Importante</h3>
-            <p className="text-gray-200 mb-6 text-base leading-relaxed">
-              Estimado <strong>{user?.name}</strong>, tu plazo de uso de la plataforma se encuentra vencido, por eso genera tu pago y compártenos el comprobante antes de las 8 am para no suspender tu cuenta. Desde ya muchas gracias.
-            </p>
-          </div>
-        </div>,
-        document.body
-      )}
       <nav className="relative z-10 bg-gray-900/80 backdrop-blur-sm border-b border-indigo-500/20 px-4 py-3 flex items-center justify-between">
         <div className="flex items-center gap-2 md:gap-6">
           <button onClick={() => setMenuOpen(!menuOpen)} className="md:hidden text-gray-300 hover:text-white transition p-1 -ml-1">

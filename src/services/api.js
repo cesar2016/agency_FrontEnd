@@ -70,8 +70,7 @@ function cacheable(config) {
   if (
     SIN_CACHE_EXACTO.includes(path) ||
     path.startsWith('/bets') ||
-    path.startsWith('/support-chat') ||
-    path.startsWith('/public/support-chat')
+    path.startsWith('/support-chat')
   ) {
     return false;
   }
@@ -130,7 +129,6 @@ api.interceptors.response.use(
     const reqPath = (response.config.url || '').split('?')[0];
     if (
       !reqPath.startsWith('/support-chat') &&
-      !reqPath.startsWith('/public/support-chat') &&
       ['post', 'put', 'patch', 'delete'].includes((response.config.method || '').toLowerCase())
     ) {
       writeCache({});
@@ -147,14 +145,16 @@ api.interceptors.response.use(
       delete map[cacheKey(error.config.url, error.config.params)];
       writeCache(map);
     }
+    // Si la cuenta fue inhabilitada mientras el usuario navegaba, refrescamos /me
+    // sin cerrar sesión para mostrar el aviso pertinente y mantener el chat disponible.
+    if (error.response?.status === 403 && error.response?.data?.account_disabled === true) {
+      window.dispatchEvent(new CustomEvent('auth:account-disabled'));
+      return Promise.reject(error);
+    }
     // Si el token expira o es invalido (ej. base de datos reiniciada), redirigir.
-    // Ignoramos el 401 si viene del propio /login o del chat público del login.
+    // Ignoramos el 401 si viene del propio /login.
     const errUrl = error.config?.url || '';
-    if (
-      error.response?.status === 401 &&
-      !errUrl.endsWith('/login') &&
-      !errUrl.startsWith('/public/support-chat')
-    ) {
+    if (error.response?.status === 401 && !errUrl.endsWith('/login')) {
       localStorage.removeItem('token');
       window.location.href = '/login';
     }

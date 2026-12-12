@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import api from '../services/api';
 
 const AuthContext = createContext(null);
@@ -6,15 +6,31 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const fetchingRef = useRef(false);
 
   const fetchUser = useCallback(async () => {
+    if (fetchingRef.current) return null;
+    fetchingRef.current = true;
     try {
       const { data } = await api.get('/me');
-      setUser(data);
-    } catch {
-      localStorage.removeItem('token');
-      setUser(null);
+      setUser((prev) => {
+        const wasBlocked = prev && (prev.is_active === false || prev.rental_status === 'expired_grace_period');
+        const isNowActive = data && data.is_active !== false && data.rental_status !== 'expired_grace_period';
+        if (wasBlocked && isNowActive) {
+          sessionStorage.clear();
+        }
+        return data;
+      });
+      return data;
+    } catch (err) {
+      // Solo limpiamos sesión si el token ya no es válido (401); errores transitorios de red no expulsan al usuario
+      if (err?.response?.status === 401 || !localStorage.getItem('token')) {
+        localStorage.removeItem('token');
+        setUser(null);
+      }
+      return null;
     } finally {
+      fetchingRef.current = false;
       setLoading(false);
     }
   }, []);
@@ -25,6 +41,16 @@ export function AuthProvider({ children }) {
     } else {
       setLoading(false);
     }
+  }, [fetchUser]);
+
+  useEffect(() => {
+    const handleAccountDisabled = () => {
+      if (localStorage.getItem('token')) {
+        fetchUser();
+      }
+    };
+    window.addEventListener('auth:account-disabled', handleAccountDisabled);
+    return () => window.removeEventListener('auth:account-disabled', handleAccountDisabled);
   }, [fetchUser]);
 
   const login = async (email, password) => {

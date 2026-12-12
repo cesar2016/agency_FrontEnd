@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { isTucumanDirectUser } from '../utils/tucumanDirectUser';
-import SupportChatWidget from '../components/SupportChatWidget';
 
 export default function LoginPage() {
   const [searchParams] = useSearchParams();
@@ -34,8 +33,12 @@ export default function LoginPage() {
     try {
       const data = await login(loginIdentifier, password);
       navigate(isTucumanDirectUser(data?.user) ? '/bet' : '/', { replace: true });
-    } catch {
-      setError('Credenciales incorrectas');
+    } catch (err) {
+      setError(
+        err?.response?.data?.errors?.email?.[0] ||
+        err?.response?.data?.message ||
+        'Credenciales incorrectas'
+      );
     }
   };
 
@@ -97,7 +100,6 @@ export default function LoginPage() {
         </form>
         </div>
       </div>
-      <SupportChatWidget guestMode initialGuestContact={presetUser} />
     </div>
   );
 }

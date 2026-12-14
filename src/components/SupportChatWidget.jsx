@@ -1207,7 +1207,7 @@ export default function SupportChatWidget() {
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
                                 {conv.unread_count > 0 && (
-                                  <span className="bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none">
+                                  <span className="bg-red-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none">
                                     {conv.unread_count}
                                   </span>
                                 )}
@@ -1508,11 +1508,7 @@ export default function SupportChatWidget() {
           isDragging
             ? 'scale-105 cursor-grabbing ring-2 ring-white/40'
             : 'transition-transform hover:scale-105 cursor-grab'
-        } ${
-          isAgent
-            ? 'bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-500 hover:to-indigo-500 shadow-emerald-500/30'
-            : 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 shadow-indigo-500/35'
-        }`}
+        } bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 shadow-green-500/35`}
         aria-label={isAgent ? 'Abrir chat de soporte con clientes' : 'Abrir soporte en vivo'}
       >
         {totalUnread > 0 && (
@@ -1522,7 +1518,7 @@ export default function SupportChatWidget() {
         )}
         {isAgent && pushSupported && !pushSubscribed && totalUnread === 0 && (
           <span
-            className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 rounded-full bg-amber-400 ring-2 ring-gray-900 pointer-events-none"
+            className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 rounded-full bg-red-600 ring-2 ring-gray-900 pointer-events-none"
             title="Activá las notificaciones push dentro del chat"
           />
         )}

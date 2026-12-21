@@ -168,6 +168,7 @@ export default function ScrapeExtractsPage() {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkText, setBulkText] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkFeedback, setBulkFeedback] = useState(null); // { type: 'error'|'warning'|'success', text }
   const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
   const [selectedDate, setSelectedDate] = useState(today());
   const [loadingMongo, setLoadingMongo] = useState({}); // "drawId-lotteryId" -> true
@@ -175,10 +176,12 @@ export default function ScrapeExtractsPage() {
   const [mongoOptions, setMongoOptions] = useState(null); // { drawId, lot, targetHora, message, options }
   const [mongoCabezas, setMongoCabezas] = useState({}); // "drawId-lotteryId" -> { match_cabeza, cabezas }
   const savedScrollY = useRef(0);
+  const toastTimerRef = useRef(null);
 
-  const flash = (msg) => {
+  const flash = (msg, duration = 4500) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 3500);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), duration);
   };
 
   const loadFromMongo = async (drawId, lot, mongoExtractoId = null) => {
@@ -504,65 +507,171 @@ export default function ScrapeExtractsPage() {
             <div className="border-t border-gray-700/30 p-4 space-y-3">
               <textarea
                 value={bulkText}
-                onChange={(e) => setBulkText(e.target.value)}
-                rows={8}
-                placeholder={'Catamarca - VESPERTINA - 2026-09-24\n01°: 2412    11°: 9373\n02°: 8378    12°: 8900\n...'}
+                onChange={(e) => {
+                  setBulkText(e.target.value);
+                  if (bulkFeedback) setBulkFeedback(null);
+                }}
+                rows={10}
+                placeholder={'📊 RESULTADOS QUINIELA 📊\n🕒 SORTEO: VESPERTINA\n📅 FECHA: 2026-11-24\n--------------------------\n\n🎰 TUCUMÁN\n01°: 7894    11°: 4960\n02°: 4490    12°: 3351\n...'}
                 className="w-full bg-gray-900/50 border border-gray-600 rounded-lg px-3 py-2 text-white text-sm font-mono focus:outline-none focus:border-indigo-500"
               />
-               <div className="flex items-center gap-3">
-                 <button
-                   onClick={async () => {
-                     if (!bulkText.trim()) return;
-                     setBulkBusy(true);
-                     try {
-                       const BATCH = 5;
-                       let offset = 0;
-                       let total = null;
-                       let stored = 0;
-                       let pending = [];
-                       do {
-                         let ok = false;
-                         for (let attempt = 1; attempt <= 3 && !ok; attempt++) {
-                           try {
-                             const { data } = await api.post('/extracts/parse-bulk', {
-                               raw: bulkText, offset, limit: BATCH,
-                             });
-                             if (total === null) total = data.total;
-                             stored += data.stored;
-                             if (data.failed?.length) pending.push(...data.failed.map((f) => f.initials));
-                             offset += BATCH;
-                             ok = true;
-                           } catch (err) {
-                             if (attempt === 3) {
-                               flash('Lote fallido (reintentos agotados). Reintentá más tarde.');
-                             } else {
-                               await new Promise((r) => setTimeout(r, 800));
-                             }
-                           }
-                         }
-                         if (!ok) offset += BATCH;
-                       } while (total !== null && offset < total);
+              {bulkFeedback && (
+                <div
+                  className={`px-3 py-2 rounded-lg text-xs border ${
+                    bulkFeedback.type === 'error'
+                      ? 'bg-red-500/15 border-red-500/40 text-red-200'
+                      : bulkFeedback.type === 'warning'
+                        ? 'bg-yellow-500/15 border-yellow-500/40 text-yellow-200'
+                        : 'bg-green-500/15 border-green-500/40 text-green-200'
+                  }`}
+                >
+                  {bulkFeedback.text}
+                </div>
+              )}
+              <div className="flex items-center gap-3 flex-wrap">
+                <button
+                  onClick={async () => {
+                    if (!bulkText.trim()) return;
+                    setBulkBusy(true);
+                    setBulkFeedback(null);
+                    try {
+                      const BATCH = 5;
+                      let offset = 0;
+                      let total = null;
+                      let stored = 0;
+                      let loadedInitials = [];
+                      let loadedDates = new Set();
+                      let loadedDraws = new Set();
+                      let uiDrawIds = new Set();
+                      let unmatched = new Set();
+                      let failedItems = [];
+                      let parsedDate = null;
+                      let parsedDrawName = null;
+                      let drawFound = true;
+                      let httpError = null;
 
-                       flash(`Cargados ${stored} extractos.` +
-                         (pending.length ? ` Sin guardar: ${pending.join(', ')}` : ' Completo.'));
-                       setBulkText('');
-                       setBulkOpen(false);
-                       await load();
-                     } catch (e) {
-                       flash(e?.response?.data?.message || 'Error al procesar el texto');
-                     } finally {
-                       setBulkBusy(false);
-                     }
-                   }}
-                   disabled={bulkBusy || !bulkText.trim()}
-                   className="flex items-center gap-1.5 text-sm bg-indigo-600/50 hover:bg-indigo-600/70 text-indigo-100 px-4 py-2 rounded-lg transition disabled:opacity-50"
-                 >
-                   {bulkBusy ? <FiRefreshCw size={14} className="animate-spin" /> : <FiDownload size={14} />}
-                   Procesar y cargar
-                 </button>
+                      do {
+                        let ok = false;
+                        for (let attempt = 1; attempt <= 3 && !ok; attempt++) {
+                          try {
+                            const { data } = await api.post('/extracts/parse-bulk', {
+                              raw: bulkText, offset, limit: BATCH,
+                            });
+                            if (total === null) total = data.total ?? 0;
+                            if (!parsedDate && data.date) parsedDate = data.date;
+                            if (!parsedDrawName && data.draw_name) parsedDrawName = data.draw_name;
+                            if (data.draw_found === false) drawFound = false;
+
+                            stored += data.stored || 0;
+                            (data.matches || []).forEach((m) => {
+                              if (m.stored) {
+                                loadedInitials.push(m.initials);
+                                if (m.date) loadedDates.add(m.date);
+                                if (m.ui_draw_name || m.draw_name) loadedDraws.add(m.ui_draw_name || m.draw_name);
+                                if (m.ui_draw_id) uiDrawIds.add(Number(m.ui_draw_id));
+                              }
+                            });
+                            (data.unmatched || []).forEach((u) => unmatched.add(u));
+                            if (data.failed?.length) {
+                              failedItems.push(...data.failed);
+                            }
+                            offset += BATCH;
+                            ok = true;
+                          } catch (err) {
+                            const status = err?.response?.status;
+                            const msg = err?.response?.data?.message || err?.message || 'Error de conexión al procesar el texto.';
+                            if ((status && status < 500) || attempt === 3) {
+                              httpError = msg;
+                              break;
+                            }
+                            await new Promise((r) => setTimeout(r, 800));
+                          }
+                        }
+                        if (!ok) break;
+                      } while (total !== null && offset < total);
+
+                      const unmatchedList = [...unmatched];
+                      const failedList = failedItems.map((f) => (f.error ? `${f.initials} (${f.error})` : f.initials));
+                      const hasIssues = Boolean(httpError) || unmatchedList.length > 0 || failedList.length > 0;
+
+                      if (stored > 0) {
+                        const targetDate = [...loadedDates][0] || parsedDate;
+                        const drawLabel = [...loadedDraws].join(', ') || parsedDrawName || '';
+                        const summaryParts = [
+                          `Cargados ${stored} extracto${stored === 1 ? '' : 's'} (${[...new Set(loadedInitials)].join(', ')})`,
+                        ];
+                        if (drawLabel) summaryParts.push(drawLabel);
+                        if (targetDate) summaryParts.push(targetDate);
+                        let summaryMsg = summaryParts.join(' · ');
+                        if (unmatchedList.length > 0) {
+                          summaryMsg += ` · Sin match: ${unmatchedList.join(', ')}`;
+                        }
+                        if (failedList.length > 0) {
+                          summaryMsg += ` · Sin guardar: ${failedList.join(', ')}`;
+                        }
+                        if (httpError) {
+                          summaryMsg += ` · Error parcial: ${httpError}`;
+                        }
+
+                        if (uiDrawIds.size > 0) {
+                          setOpenDraws((prev) => {
+                            const next = new Set(prev);
+                            uiDrawIds.forEach((id) => next.add(id));
+                            return next;
+                          });
+                        }
+
+                        if (hasIssues) {
+                          setBulkFeedback({ type: 'warning', text: summaryMsg });
+                        } else {
+                          setBulkText('');
+                          setBulkFeedback(null);
+                          setBulkOpen(false);
+                        }
+
+                        if (targetDate && targetDate !== selectedDate) {
+                          setSelectedDate(targetDate);
+                        } else {
+                          await load();
+                        }
+                        flash(summaryMsg, 6500);
+                      } else {
+                        let errMsg = '';
+                        if (httpError) {
+                          errMsg = httpError;
+                        } else if (failedList.length > 0) {
+                          errMsg = `No se pudo guardar: ${failedList.join('; ')}`;
+                        } else if (!drawFound) {
+                          errMsg = parsedDrawName
+                            ? `No se reconoció el sorteo "${parsedDrawName}". Verificá la línea SORTEO.`
+                            : 'No se encontró el sorteo en el texto (ej. SORTEO: VESPERTINA).';
+                        } else if (unmatchedList.length > 0) {
+                          errMsg = `No se reconoció la lotería: ${unmatchedList.join(', ')}.`;
+                        } else if (total === 0) {
+                          errMsg = 'No se detectaron bloques con lotería y números (ej. 🎰 TUCUMÁN y 01°: 7894 ...).';
+                        } else {
+                          errMsg = 'No se pudo cargar ningún extracto desde el texto ingresado.';
+                        }
+                        setBulkFeedback({ type: 'error', text: errMsg });
+                        flash(errMsg, 6000);
+                      }
+                    } catch (e) {
+                      const errMsg = e?.response?.data?.message || 'Error al procesar el texto';
+                      setBulkFeedback({ type: 'error', text: errMsg });
+                      flash(errMsg, 6000);
+                    } finally {
+                      setBulkBusy(false);
+                    }
+                  }}
+                  disabled={bulkBusy || !bulkText.trim()}
+                  className="flex items-center gap-1.5 text-sm bg-indigo-600/50 hover:bg-indigo-600/70 text-indigo-100 px-4 py-2 rounded-lg transition disabled:opacity-50"
+                >
+                  {bulkBusy ? <FiRefreshCw size={14} className="animate-spin" /> : <FiDownload size={14} />}
+                  Procesar y cargar
+                </button>
                 {bulkOpen && (
                   <span className="text-xs text-gray-500">
-                    Las loterías sin match en la base quedan marcadas como “sin match”.
+                    Detecta automáticamente sorteo, fecha y loterías. Al guardar cambia a la fecha del texto.
                   </span>
                 )}
               </div>

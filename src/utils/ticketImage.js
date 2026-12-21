@@ -39,6 +39,20 @@ function formatTicketDate(rawDate) {
 }
 
 /**
+ * Determina la etiqueta del vendedor en el ticket según el rol del usuario:
+ * - Pasador (rol 'usuario' sin rol 'admin'/'super_admin') -> 'PASADOR'
+ * - Cualquier otro rol (admin, super_admin, etc.) -> 'VENDEDOR'
+ */
+export function getTicketSellerLabel(user) {
+  const roles = Array.isArray(user?.roles) ? user.roles : [];
+  const isPasador =
+    roles.includes('usuario') &&
+    !roles.includes('admin') &&
+    !roles.includes('super_admin');
+  return isPasador ? 'PASADOR' : 'VENDEDOR';
+}
+
+/**
  * Normaliza una apuesta individual o un array de apuestas (múltiples turnos de la misma secuencia)
  * en secciones ordenadas por turno, reflejando exactamente la vista previa.
  */
@@ -49,6 +63,10 @@ function buildTicketSections(betOrBets, options = {}) {
 
   const firstBet = betsList[0] || {};
   const betUser = firstBet?.user || options?.user || null;
+  const roleSource = Array.isArray(betUser?.roles)
+    ? betUser
+    : (!firstBet?.user ? options?.user : null);
+  const sellerLabel = getTicketSellerLabel(roleSource);
   const isTucumanDirect = isTucumanDirectUser(betUser);
   const isTucOriginal =
     isTucumanDirect || betUser?.schedule_preferences?.tucuman_scheme === 'original';
@@ -130,6 +148,7 @@ function buildTicketSections(betOrBets, options = {}) {
 
   return {
     sequence: firstBet?.sequence || '000000',
+    sellerLabel,
     pasador: betUser?.name || 'Agencia',
     dateStr: formatTicketDate(firstBet?.created_at),
     sections,
@@ -153,7 +172,7 @@ export function generateTicketImageBlob(betOrBets, options = {}) {
       const baseWidth = 440;
       const width = baseWidth * scale;
 
-      const { sequence, pasador, dateStr, sections, grandTotal } = buildTicketSections(betOrBets, options);
+      const { sequence, sellerLabel, pasador, dateStr, sections, grandTotal } = buildTicketSections(betOrBets, options);
 
       const lineHeight = 27 * scale;
       const margin = 20 * scale;
@@ -248,7 +267,7 @@ export function generateTicketImageBlob(betOrBets, options = {}) {
       y += lineHeight * 1.3;
       drawText(`FECHA/HORA: ${dateStr}`, width / 2, 'center', true, 16);
       y += lineHeight * 1.05;
-      drawText(`PASADOR: ${pasador}`, width / 2, 'center', true, 16);
+      drawText(`${sellerLabel}: ${pasador}`, width / 2, 'center', true, 16);
       y += lineHeight * 1.1;
 
       drawDashedLine(false);

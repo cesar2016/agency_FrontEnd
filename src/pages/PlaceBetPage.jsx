@@ -35,7 +35,7 @@ function fmt(n) {
 
 export default function PlaceBetPage() {
   const { selectedByDraw, selectedDraws, lotteries, draws, cart, extractStatus, addToCart, removeFromCart, clearCart, submitBet, totalMultiplier, lotteryCountForDraw, consumeCopiedBet, copiedBet, toggleLotteryInDraw, clearSelection, fetchLotteries, fetchDraws } = useBet();
-  const { user } = useAuth();
+  const { user, fetchUser } = useAuth();
   const roles = Array.isArray(user?.roles) ? user.roles : [];
   const isSuperAdmin = roles.includes('super_admin');
   const isTucumanDirect = isTucumanDirectUser(user);
@@ -44,6 +44,7 @@ export default function PlaceBetPage() {
   const copiedBetRef = useRef(null);
 
   const [result, setResult] = useState(null);
+  const [justReachedFreeLimit, setJustReachedFreeLimit] = useState(false);
   const [loadingDirect, setLoadingDirect] = useState(
     () => isTucumanDirect && (lotteries.length === 0 || draws.length === 0)
   );
@@ -601,6 +602,21 @@ export default function PlaceBetPage() {
       );
       setResult(data);
       setShowPreview(false);
+      if (user?.free_quota?.is_free) {
+        try {
+          const { data: freshMe } = await api.get('/me');
+          if (freshMe?.free_quota?.limit_reached) {
+            setJustReachedFreeLimit(true);
+          } else {
+            setJustReachedFreeLimit(false);
+            await fetchUser();
+          }
+        } catch {
+          if ((user.free_quota.used ?? 0) + 1 >= (user.free_quota.limit ?? 5)) {
+            setJustReachedFreeLimit(true);
+          }
+        }
+      }
     } catch (e) {
       const msg = e?.response?.data?.message;
       alert(msg || 'Error al generar la boleta');
@@ -1420,6 +1436,14 @@ export default function PlaceBetPage() {
             </div>
             <h3 className="text-white font-bold mb-1">Boleta Generada</h3>
             <p className="text-indigo-300 font-mono text-sm mb-4">Secuencia: {result[0]?.sequence}</p>
+            {justReachedFreeLimit && (
+              <div className="mb-4 rounded-xl bg-amber-500/15 border border-amber-500/40 px-3 py-2.5 text-left text-xs text-amber-200 leading-relaxed">
+                <p className="font-bold text-amber-300 mb-0.5">Completaste tus 5/5 boletas gratis de hoy</p>
+                <p>
+                  Guardá o compartí este comprobante antes de salir. Al tocar <strong>Finalizar</strong>, la cuenta quedará bloqueada hasta mañana a las 00:00 hs.
+                </p>
+              </div>
+            )}
             <div className="flex flex-col gap-2">
               <button
                 onClick={() => shareTicket(result)}
@@ -1458,9 +1482,15 @@ export default function PlaceBetPage() {
                 Descargar PDF
               </button>
               <button
-                onClick={() => {
+                onClick={async () => {
+                  const reachedLimit = justReachedFreeLimit;
                   setResult(null);
+                  setJustReachedFreeLimit(false);
                   clearCart();
+                  if (reachedLimit) {
+                    await fetchUser();
+                    return;
+                  }
                   if (isTucumanDirect) {
                     clearSelection();
                     Promise.all([fetchLotteries(), fetchDraws()]).catch(() => {});
@@ -1469,9 +1499,13 @@ export default function PlaceBetPage() {
                   }
                 }}
                 disabled={actionLoading}
-                className="flex items-center justify-center gap-2 bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 disabled:opacity-50 text-gray-200 font-medium py-2 rounded-lg text-sm transition"
+                className={`flex items-center justify-center gap-2 font-medium py-2 rounded-lg text-sm transition disabled:opacity-50 ${
+                  justReachedFreeLimit
+                    ? 'bg-amber-600 hover:bg-amber-500 text-white'
+                    : 'bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 text-gray-200'
+                }`}
               >
-                Nueva Apuesta
+                {justReachedFreeLimit ? 'Finalizar' : 'Nueva Apuesta'}
               </button>
             </div>
           </div>

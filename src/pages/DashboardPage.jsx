@@ -17,7 +17,7 @@ export default function DashboardPage() {
   const [globalFilter, setGlobalFilter] = useState('');
   const [statsOpen, setStatsOpen] = useState(false);
   const [showDeleted, setShowDeleted] = useState(false);
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, fetchUser } = useAuth();
   const isAdmin = currentUser?.roles?.includes('admin') || currentUser?.roles?.includes('super_admin');
   const [showPaymentAlert, setShowPaymentAlert] = useState(true);
 
@@ -104,7 +104,11 @@ export default function DashboardPage() {
     try {
       await api.delete(`/bets/${targetId}`, { params: { section: targetSection } });
       setDeleteEntry(null);
-      await Promise.all([fetchBets({ date: filterDate, search: debouncedSearch }), fetchStats()]);
+      await Promise.all([
+        fetchBets({ date: filterDate, search: debouncedSearch }),
+        fetchStats(),
+        ...(currentUser?.free_quota?.is_free ? [fetchUser()] : []),
+      ]);
     } catch (e) {
       console.error('Error deleting bet:', e);
       await fetchBets({ date: filterDate, search: debouncedSearch });

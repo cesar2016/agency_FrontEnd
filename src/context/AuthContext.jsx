@@ -14,8 +14,16 @@ export function AuthProvider({ children }) {
     try {
       const { data } = await api.get('/me');
       setUser((prev) => {
-        const wasBlocked = prev && (prev.is_active === false || prev.rental_status === 'expired_grace_period');
-        const isNowActive = data && data.is_active !== false && data.rental_status !== 'expired_grace_period';
+        const wasBlocked =
+          prev &&
+          (prev.is_active === false ||
+            prev.rental_status === 'expired_grace_period' ||
+            prev.free_quota?.limit_reached === true);
+        const isNowActive =
+          data &&
+          data.is_active !== false &&
+          data.rental_status !== 'expired_grace_period' &&
+          data.free_quota?.limit_reached !== true;
         if (wasBlocked && isNowActive) {
           sessionStorage.clear();
         }

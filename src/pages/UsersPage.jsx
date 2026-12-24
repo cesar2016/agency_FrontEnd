@@ -49,7 +49,7 @@ export default function UsersPage() {
   const [activeTab, setActiveTab] = useState('users');
   const [showModal, setShowModal] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
-  const [form, setForm] = useState({ name: '', whatsapp: '', email: '', username: '', role: 'usuario', password: '', password_confirmation: '' });
+  const [form, setForm] = useState({ name: '', whatsapp: '', email: '', username: '', role: 'usuario', password: '', password_confirmation: '', is_free: true });
   // Si el usuario editado tiene un rol que no puedo asignar, se muestra tal cual (sin cambiarlo).
   const shownRoles = assignableRoles.includes(form.role) ? assignableRoles : [form.role];
   const [formLoading, setFormLoading] = useState(false);
@@ -127,7 +127,7 @@ export default function UsersPage() {
 
   const openCreate = () => {
     setEditingUser(null);
-    setForm({ name: '', whatsapp: '', email: '', username: '', role: 'usuario', password: '', password_confirmation: '', comision_rate: '30' });
+    setForm({ name: '', whatsapp: '', email: '', username: '', role: 'usuario', password: '', password_confirmation: '', comision_rate: '30', is_free: true });
     setGeneratedUsername('');
     setLastPassword('');
     setFormErrors({});
@@ -139,7 +139,7 @@ export default function UsersPage() {
     const role = user.roles?.[0] || 'usuario';
     const clave = user.password || '••••••';
     setEditingUser(user);
-    setForm({ name: user.name, whatsapp: user.whatsapp || '', email: user.email, username: user.username || '', role, password: clave, password_confirmation: clave, comision_rate: String(user.comision_rate ?? 30) });
+    setForm({ name: user.name, whatsapp: user.whatsapp || '', email: user.email, username: user.username || '', role, password: clave, password_confirmation: clave, comision_rate: String(user.comision_rate ?? 30), is_free: Boolean(user.is_free) });
     setEditingPasswordField(false);
     setGeneratedUsername('');
     setLastPassword('');
@@ -225,7 +225,7 @@ export default function UsersPage() {
         setLastPassword(form.password);
         flash('Usuario creado correctamente');
       }
-      setForm({ name: '', whatsapp: '', email: '', username: '', role: 'usuario', password: '', password_confirmation: '', comision_rate: '30' });
+      setForm({ name: '', whatsapp: '', email: '', username: '', role: 'usuario', password: '', password_confirmation: '', comision_rate: '30', is_free: true });
       setEditingUser(null);
       setGeneratedUsername('');
       setShowPassword(false);
@@ -268,6 +268,26 @@ export default function UsersPage() {
         prev.map((u) => (u.id === userId ? { ...u, is_active: prevActive } : u))
       );
       flash(e?.response?.data?.message || 'Error al cambiar estado');
+    }
+  };
+
+  const handleToggleFree = async (userId) => {
+    if (!isSuperAdmin) return;
+    const target = users.find((u) => u.id === userId);
+    if (!target || target.roles?.includes('super_admin')) return;
+    const prevFree = Boolean(target.is_free);
+    setUsers((prev) =>
+      prev.map((u) => (u.id === userId ? { ...u, is_free: !prevFree } : u))
+    );
+    try {
+      const { data } = await api.post(`/users/${userId}/toggle-free`);
+      flash(data?.message || (!prevFree ? 'Cuenta configurada como Free (5 boletas/día)' : 'Cuenta configurada como Pago (ilimitada)'));
+      load();
+    } catch (e) {
+      setUsers((prev) =>
+        prev.map((u) => (u.id === userId ? { ...u, is_free: prevFree } : u))
+      );
+      flash(e?.response?.data?.message || 'Error al cambiar el plan de la cuenta');
     }
   };
 
@@ -442,6 +462,43 @@ export default function UsersPage() {
                 </select>
               </div>
 
+              {isSuperAdmin && form.role !== 'super_admin' && (
+                <div className="rounded-xl bg-gray-900/50 border border-gray-700/70 p-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs font-medium text-gray-300">Tipo de cuenta</span>
+                    <div className="flex items-center gap-2">
+                      <span className={`text-xs font-semibold ${!form.is_free ? 'text-indigo-300' : 'text-gray-500'}`}>
+                        Pago
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(form.is_free)}
+                        onClick={() => setForm((p) => ({ ...p, is_free: !p.is_free }))}
+                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition cursor-pointer ${
+                          form.is_free ? 'bg-amber-500' : 'bg-indigo-600'
+                        }`}
+                        title={form.is_free ? 'Cuenta Free (5 boletas/día)' : 'Cuenta Pago (ilimitada)'}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                            form.is_free ? 'translate-x-6' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                      <span className={`text-xs font-semibold ${form.is_free ? 'text-amber-300' : 'text-gray-500'}`}>
+                        Free
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-gray-400 leading-snug">
+                    {form.is_free
+                      ? 'Cuenta Free: hasta 5 boletas gratis por día (compartidas entre el admin y sus pasadores, no acumulables).'
+                      : 'Cuenta Pago: habilitada sin límite diario de boletas.'}
+                  </p>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs text-gray-400 mb-1">Contraseña {editingUser ? '' : <span className="text-red-400">*</span>}</label>
                 <div className="relative">
@@ -610,6 +667,7 @@ export default function UsersPage() {
                   <th className="text-left p-3">Whatsapp</th>
                   <th className="text-left p-3">Email</th>
                   <th className="text-left p-3">Rol</th>
+                  <th className="text-center p-3">Plan</th>
                   {isSuperAdmin && <th className="text-left p-3">Creado por</th>}
                   <th className="text-left p-3 whitespace-nowrap">Última sesión</th>
                   <th className="text-center p-3" title="% de comisión del pasador">% Com.</th>
@@ -619,7 +677,7 @@ export default function UsersPage() {
               </thead>
               <tbody>
                 {paginatedUsers.length === 0 ? (
-                  <tr><td colSpan={isSuperAdmin ? 10 : 9} className="text-center py-8 text-gray-400">No hay usuarios</td></tr>
+                  <tr><td colSpan={isSuperAdmin ? 11 : 10} className="text-center py-8 text-gray-400">No hay usuarios</td></tr>
                 ) : paginatedUsers.map((u) => (
                   <tr key={u.id} className={`border-b border-gray-700/30 hover:bg-gray-700/20 ${u.is_active ? '' : 'opacity-40'}`}>
                     <td className="p-3 text-white">{u.name}</td>
@@ -630,6 +688,34 @@ export default function UsersPage() {
                       <span className={`px-2 py-0.5 rounded text-xs font-medium ${u.roles.includes('super_admin') ? 'bg-purple-500/20 text-purple-300' : u.roles.includes('admin') ? 'bg-indigo-500/20 text-indigo-300' : 'bg-gray-600/20 text-gray-300'}`}>
                         {u.roles?.join(', ') || 'usuario'}
                       </span>
+                    </td>
+                    <td className="p-3 text-center">
+                      {u.roles?.includes('super_admin') ? (
+                        <span className="text-gray-500 text-xs">—</span>
+                      ) : isSuperAdmin && u.id !== currentUser?.id ? (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleFree(u.id)}
+                          title={u.is_free ? 'Cambiar a Pago (ilimitado)' : 'Cambiar a Free (5 boletas/día)'}
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                            u.is_free
+                              ? 'bg-amber-500/20 border-amber-500/40 text-amber-300 hover:bg-amber-500/30'
+                              : 'bg-indigo-500/15 border-indigo-500/30 text-indigo-300 hover:bg-indigo-500/25'
+                          }`}
+                        >
+                          {u.is_free ? 'Free' : 'Pago'}
+                        </button>
+                      ) : (
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                            u.is_free
+                              ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                              : 'bg-indigo-500/15 border-indigo-500/30 text-indigo-300'
+                          }`}
+                        >
+                          {u.is_free ? 'Free' : 'Pago'}
+                        </span>
+                      )}
                     </td>
                     {isSuperAdmin && (
                       <td className="p-3 text-gray-400 text-xs font-medium">

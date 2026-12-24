@@ -221,6 +221,11 @@ export default function SuperPanelPage({ embedded = false }) {
                           <span className={`px-2 py-0.5 rounded text-[11px] font-medium ${roleMeta.cls}`}>
                             {roleMeta.label}
                           </span>
+                          {u.is_free && (
+                            <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                              Free
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-gray-500 font-mono">
                           @{u.username}

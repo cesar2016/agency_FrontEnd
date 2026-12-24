@@ -47,7 +47,10 @@ export default function Layout() {
 
   const isDisabled = user?.is_active === false;
   const isExpiredRental = user?.rental_status === 'expired_grace_period';
-  const isBlocked = Boolean(user && (isDisabled || isExpiredRental));
+  const freeQuota = user?.free_quota?.is_free ? user.free_quota : null;
+  const hasFreeQuota = Boolean(freeQuota);
+  const isFreeLimitReached = Boolean(freeQuota?.limit_reached);
+  const isBlocked = Boolean(user && (isDisabled || isExpiredRental || isFreeLimitReached));
   const hasSupportChat = user?.support_chat_role === 'client';
 
   useEffect(() => {
@@ -60,7 +63,8 @@ export default function Layout() {
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
 
-  // Mientras la cuenta esté bloqueada, consultamos periódicamente /me para desbloquear automáticamente si fue reactivada
+  // Mientras la cuenta esté bloqueada, consultamos periódicamente /me para desbloquear automáticamente
+  // si fue reactivada, pasó a Pago o llegó la medianoche (00:00).
   useEffect(() => {
     if (!isBlocked) {
       setStatusFeedback('');
@@ -81,6 +85,26 @@ export default function Layout() {
     };
   }, [isBlocked, fetchUser]);
 
+  // Para cuentas Free activas, sincronizar el contador compartido (admin + pasadores) cada 60s y al volver a la pestaña.
+  useEffect(() => {
+    if (!hasFreeQuota || isBlocked) {
+      return undefined;
+    }
+
+    const refreshIfVisible = () => {
+      if (!document.hidden) {
+        fetchUser();
+      }
+    };
+
+    const timer = setInterval(refreshIfVisible, 60000);
+    document.addEventListener('visibilitychange', refreshIfVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+    };
+  }, [hasFreeQuota, isBlocked, fetchUser]);
+
   const handleLogout = async () => {
     await logout();
     navigate('/login');
@@ -91,11 +115,18 @@ export default function Layout() {
     setStatusFeedback('');
     try {
       const updated = await fetchUser();
-      if (updated && (updated.is_active === false || updated.rental_status === 'expired_grace_period')) {
+      if (
+        updated &&
+        (updated.is_active === false ||
+          updated.rental_status === 'expired_grace_period' ||
+          updated.free_quota?.limit_reached === true)
+      ) {
         setStatusFeedback(
           updated.is_active === false
             ? 'Tu cuenta todavía figura inhabilitada.'
-            : 'Tu plazo de servicio todavía figura vencido.'
+            : updated.rental_status === 'expired_grace_period'
+              ? 'Tu plazo de servicio todavía figura vencido.'
+              : `Seguís con el límite diario Free completo (${updated.free_quota?.used ?? 5}/${updated.free_quota?.limit ?? 5}). Se reinicia automáticamente a las 00:00.`
         );
       }
     } finally {
@@ -108,24 +139,29 @@ export default function Layout() {
   };
 
   if (isBlocked) {
+    const isFreeBlock = !isDisabled && !isExpiredRental && isFreeLimitReached;
     const isSuspendedForPayment = isDisabled && isExpiredRental;
     const isGracePeriod = !isDisabled && isExpiredRental;
 
-    const badgeText = isSuspendedForPayment
-      ? 'Cuenta suspendida'
-      : isGracePeriod
-        ? 'Plazo vencido'
-        : 'Cuenta inhabilitada';
+    const badgeText = isFreeBlock
+      ? 'Cuenta Free · 5/5 boletas hoy'
+      : isSuspendedForPayment
+        ? 'Cuenta suspendida'
+        : isGracePeriod
+          ? 'Plazo vencido'
+          : 'Cuenta inhabilitada';
 
-    const titleText = isSuspendedForPayment
-      ? 'Cuenta suspendida por falta de pago'
-      : isGracePeriod
-        ? 'Aviso Importante'
-        : 'Cuenta inhabilitada';
+    const titleText = isFreeBlock
+      ? 'Límite diario de boletas gratis alcanzado'
+      : isSuspendedForPayment
+        ? 'Cuenta suspendida por falta de pago'
+        : isGracePeriod
+          ? 'Aviso Importante'
+          : 'Cuenta inhabilitada';
 
     return (
       <div className="min-h-screen flex flex-col">
-        <nav className="relative z-10 bg-gray-900/80 backdrop-blur-sm border-b border-red-500/25 px-4 py-3 flex items-center justify-between">
+        <nav className={`relative z-10 bg-gray-900/80 backdrop-blur-sm border-b px-4 py-3 flex items-center justify-between ${isFreeBlock ? 'border-amber-500/30' : 'border-red-500/25'}`}>
           <div className="flex items-center gap-2">
             <img src="/logo.png" alt="Agencia" className="h-8 w-auto" />
             <span className="text-xl font-bold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent">
@@ -133,7 +169,7 @@ export default function Layout() {
             </span>
           </div>
           <div className="flex items-center gap-2 sm:gap-3">
-            <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-red-500/15 border border-red-500/40 px-2.5 py-0.5 text-[11px] font-semibold text-red-300">
+            <span className={`hidden sm:inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${isFreeBlock ? 'bg-amber-500/15 border-amber-500/40 text-amber-300' : 'bg-red-500/15 border-red-500/40 text-red-300'}`}>
               {badgeText}
             </span>
             <span className="text-xs sm:text-sm text-indigo-300 font-medium max-w-[120px] sm:max-w-none truncate" title={user?.name}>
@@ -184,8 +220,27 @@ export default function Layout() {
 
             <h2 className="text-white font-bold text-2xl mb-3">{titleText}</h2>
 
+            {isFreeBlock && (
+              <div className="mb-4 inline-flex items-center gap-2 rounded-xl bg-amber-500/10 border border-amber-500/30 px-4 py-2 text-sm font-semibold text-amber-200">
+                <span>Boletas jugadas hoy:</span>
+                <span className="font-mono font-bold text-amber-300">
+                  {freeQuota?.used ?? 5} / {freeQuota?.limit ?? 5}
+                </span>
+              </div>
+            )}
+
             <p className="text-gray-200 text-sm sm:text-base leading-relaxed mb-6">
-              {isSuspendedForPayment ? (
+              {isFreeBlock ? (
+                hasSupportChat ? (
+                  <>
+                    Estimado <strong>{user?.name}</strong>, tu cuenta <strong>Free</strong> alcanzó el límite de <strong>{freeQuota?.limit ?? 5} boletas gratis</strong> por hoy (compartidas entre administrador y pasadores). Tu cuenta permanecerá bloqueada hasta mañana a las <strong>00:00 hs</strong>, cuando el cupo diario volverá a 0 (las boletas no son acumulativas). Si deseás operar sin límites, escribinos por el <strong>chat de atención</strong> para pasar a plan Pago.
+                  </>
+                ) : (
+                  <>
+                    Estimado <strong>{user?.name}</strong>, la cuenta <strong>Free</strong> alcanzó el límite de <strong>{freeQuota?.limit ?? 5} boletas gratis</strong> por hoy (compartidas entre administrador y pasadores). Tu cuenta permanecerá bloqueada hasta mañana a las <strong>00:00 hs</strong>, cuando el cupo diario volverá a 0 (las boletas no son acumulativas). Para acceso ilimitado, comunicate con tu administrador.
+                  </>
+                )
+              ) : isSuspendedForPayment ? (
                 hasSupportChat ? (
                   <>
                     Estimado <strong>{user?.name}</strong>, tu cuenta se encuentra inhabilitada porque el plazo de uso de la plataforma está vencido. Para reactivar tu acceso, generá tu pago y compártenos el comprobante mediante el <strong>chat de atención</strong>. Desde ya muchas gracias.
@@ -222,7 +277,7 @@ export default function Layout() {
                   className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-semibold py-3 px-5 shadow-lg shadow-indigo-500/25 transition cursor-pointer"
                 >
                   <FiMessageCircle size={18} />
-                  Abrir chat de atención
+                  {isFreeBlock ? 'Consultar plan Pago por chat' : 'Abrir chat de atención'}
                 </button>
                 <p className="text-xs text-indigo-200/80">
                   El chat de atención está siempre disponible en esta pantalla para ayudarte.
@@ -344,6 +399,18 @@ export default function Layout() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {freeQuota && (
+            <span
+              className={`hidden sm:inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                freeQuota.remaining <= 1
+                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                  : 'bg-indigo-500/15 border-indigo-400/40 text-indigo-200'
+              }`}
+              title="Cupo diario compartido entre admin y pasadores (no acumulable)"
+            >
+              Free <span className="font-mono font-bold">{freeQuota.used}/{freeQuota.limit}</span>
+            </span>
+          )}
           <span className="text-xs sm:text-sm text-indigo-300 font-medium max-w-[120px] sm:max-w-none truncate" title={user?.name}>
             {user?.name}
           </span>
@@ -356,6 +423,52 @@ export default function Layout() {
           </button>
         </div>
       </nav>
+
+      {freeQuota && (
+        <div
+          className={`border-b px-4 py-2 relative z-10 w-full ${
+            freeQuota.remaining <= 1
+              ? 'bg-amber-500/15 border-amber-500/40 text-amber-100'
+              : 'bg-indigo-950/70 border-indigo-500/30 text-indigo-100'
+          }`}
+        >
+          <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center rounded-full bg-amber-500/20 border border-amber-400/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                Cuenta Free
+              </span>
+              <span className="font-medium">
+                Boletas jugadas hoy:{' '}
+                <strong className="font-mono text-sm text-white">
+                  {freeQuota.used} / {freeQuota.limit}
+                </strong>
+              </span>
+              <div className="flex items-center gap-1" aria-label={`${freeQuota.used} de ${freeQuota.limit} boletas jugadas`}>
+                {Array.from({ length: freeQuota.limit }, (_, idx) => (
+                  <span
+                    key={idx}
+                    className={`h-2 w-4 rounded-full transition ${
+                      idx < freeQuota.used
+                        ? freeQuota.remaining <= 1
+                          ? 'bg-amber-400'
+                          : 'bg-indigo-400'
+                        : 'bg-gray-700/80'
+                    }`}
+                  />
+                ))}
+              </div>
+              <span className={freeQuota.remaining <= 1 ? 'text-amber-300 font-semibold' : 'text-gray-300'}>
+                {freeQuota.remaining === 1
+                  ? '· ¡Última boleta gratis disponible hoy!'
+                  : `· Te quedan ${freeQuota.remaining} hoy`}
+              </span>
+            </div>
+            <span className="text-[11px] text-gray-400">
+              Cupo compartido (admin y pasadores) · No acumulable · Reinicia 00:00 hs
+            </span>
+          </div>
+        </div>
+      )}
 
       {user?.rental_status === 'expiring_today' && (
         <div className="bg-yellow-500/20 border-b border-yellow-500/50 text-yellow-200 px-4 py-2 text-center text-sm font-medium flex items-center justify-center gap-2 relative z-10 w-full animate-pulse shadow-lg cursor-default">

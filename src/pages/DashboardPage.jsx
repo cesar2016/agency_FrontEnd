@@ -264,8 +264,9 @@ export default function DashboardPage() {
                 <tr><td colSpan={6} className="text-center py-8 text-gray-400">No hay jugadas</td></tr>
               ) : displayedBets.map((entry, index) => (
                 <tr key={`${entry.id}-${entry.draw?.id || 0}-${entry.section || index}`} className={`border-b border-gray-700/30 hover:bg-gray-700/20 ${entry.isDeleted ? 'bg-red-900/40 opacity-75' : ''}`}>
-                  <td className={`p-2 font-mono text-xs cursor-pointer hover:text-indigo-300 ${entry.isDeleted ? 'text-red-300 line-through' : 'text-white'}`}
-                      onClick={() => { 
+                  <td className={`p-2 font-mono text-xs ${currentUser?.free_quota?.limit_reached ? 'cursor-default' : 'cursor-pointer hover:text-indigo-300'} ${entry.isDeleted ? 'text-red-300 line-through' : 'text-white'}`}
+                      onClick={() => {
+                          if (currentUser?.free_quota?.limit_reached) return;
                           try {
                               const items = entry.section === 'items' ? (entry.items || []) : [];
                               const redoblonas = entry.section === 'redoblonas' ? (entry.redoblonas || []) : [];
@@ -276,7 +277,7 @@ export default function DashboardPage() {
                               navigate('/');
                           }
                       }} 
-                      title="Copiar jugada">
+                      title={currentUser?.free_quota?.limit_reached ? 'Límite diario Free alcanzado (5/5)' : 'Copiar jugada'}>
                     {entry.displaySequence}
                   </td>
                   <td className="p-2 text-gray-300">{entry.user?.name}</td>

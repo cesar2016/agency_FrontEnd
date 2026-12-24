@@ -18,7 +18,7 @@ export default function MiComisionPage() {
       <CajaModal
         user={user}
         open
-        onClose={() => navigate('/')}
+        onClose={() => navigate(user?.free_quota?.limit_reached ? '/dashboard' : '/')}
         onError={flash}
       />
       {toast && (

@@ -20,19 +20,26 @@ import Layout from './components/layout/Layout';
 import TermsModal from './components/TermsModal';
 import { isTucumanDirectUser } from './utils/tucumanDirectUser';
 
-function ProtectedRoute({ children, roles }) {
+function ProtectedRoute({ children, roles, allowInFreePartial = false }) {
   const { user, loading } = useAuth();
   if (loading) return <div className="flex items-center justify-center min-h-screen text-white">Cargando...</div>;
   if (!user) return <Navigate to="/login" />;
   const userRoles = Array.isArray(user.roles) ? user.roles : [];
+  const isFreePartial = user?.free_quota?.limit_reached === true;
+  if (isFreePartial && !allowInFreePartial) {
+    return <Navigate to="/dashboard" replace />;
+  }
   if (roles && !roles.some((r) => userRoles.includes(r))) {
-    return <Navigate to={isTucumanDirectUser(user) ? '/bet' : '/'} replace />;
+    return <Navigate to={isFreePartial ? '/dashboard' : isTucumanDirectUser(user) ? '/bet' : '/'} replace />;
   }
   return children;
 }
 
 function HomeRoute() {
   const { user } = useAuth();
+  if (user?.free_quota?.limit_reached === true) {
+    return <Navigate to="/dashboard" replace />;
+  }
   if (isTucumanDirectUser(user)) {
     return <Navigate to="/bet" replace />;
   }
@@ -50,15 +57,15 @@ export default function App() {
           <Route path="/bet" element={<ProtectedRoute><PlaceBetPage /></ProtectedRoute>} />
 
           <Route path="/horarios" element={<ProtectedRoute roles={['super_admin']}><HorariosPage /></ProtectedRoute>} />
-          <Route path="/aciertos" element={<ProtectedRoute><AciertosPage /></ProtectedRoute>} />
-          <Route path="/dashboard" element={<ProtectedRoute roles={['admin', 'super_admin', 'usuario']}><DashboardPage /></ProtectedRoute>} />
-          <Route path="/extracts/scrape" element={<ProtectedRoute roles={['admin', 'super_admin', 'usuario']}><ScrapeExtractsPage /></ProtectedRoute>} />
+          <Route path="/aciertos" element={<ProtectedRoute allowInFreePartial><AciertosPage /></ProtectedRoute>} />
+          <Route path="/dashboard" element={<ProtectedRoute roles={['admin', 'super_admin', 'usuario']} allowInFreePartial><DashboardPage /></ProtectedRoute>} />
+          <Route path="/extracts/scrape" element={<ProtectedRoute roles={['admin', 'super_admin', 'usuario']} allowInFreePartial><ScrapeExtractsPage /></ProtectedRoute>} />
           <Route path="/extracts/manual" element={<ProtectedRoute roles={['super_admin']}><ManualExtractPage /></ProtectedRoute>} />
           <Route path="/cash-register" element={<ProtectedRoute roles={['admin', 'super_admin']}><CashRegisterPage /></ProtectedRoute>} />
           <Route path="/users" element={<ProtectedRoute roles={['admin', 'super_admin']}><UsersPage /></ProtectedRoute>} />
           <Route path="/topes" element={<ProtectedRoute roles={['admin', 'super_admin']}><LimitsPage /></ProtectedRoute>} />
-          <Route path="/comisiones" element={<ProtectedRoute roles={['admin', 'super_admin']}><ComisionesPage /></ProtectedRoute>} />
-          <Route path="/comision" element={<ProtectedRoute roles={['usuario']}><MiComisionPage /></ProtectedRoute>} />
+          <Route path="/comisiones" element={<ProtectedRoute roles={['admin', 'super_admin']} allowInFreePartial><ComisionesPage /></ProtectedRoute>} />
+          <Route path="/comision" element={<ProtectedRoute roles={['usuario']} allowInFreePartial><MiComisionPage /></ProtectedRoute>} />
           <Route path="/super-panel" element={<ProtectedRoute roles={['super_admin']}><SuperPanelPage /></ProtectedRoute>} />
           <Route path="/scraper-dashboard/:path?" element={<ProtectedRoute roles={['super_admin']}><ScraperDashboardPage /></ProtectedRoute>} />
         </Route>

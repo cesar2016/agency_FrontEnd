@@ -32,7 +32,12 @@ export default function LoginPage() {
     const loginIdentifier = isPresetUser ? presetUser : email;
     try {
       const data = await login(loginIdentifier, password);
-      navigate(isTucumanDirectUser(data?.user) ? '/bet' : '/', { replace: true });
+      const target = data?.user?.free_quota?.limit_reached
+        ? '/dashboard'
+        : isTucumanDirectUser(data?.user)
+          ? '/bet'
+          : '/';
+      navigate(target, { replace: true });
     } catch (err) {
       setError(
         err?.response?.data?.errors?.email?.[0] ||

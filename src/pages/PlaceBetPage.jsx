@@ -1440,7 +1440,7 @@ export default function PlaceBetPage() {
               <div className="mb-4 rounded-xl bg-amber-500/15 border border-amber-500/40 px-3 py-2.5 text-left text-xs text-amber-200 leading-relaxed">
                 <p className="font-bold text-amber-300 mb-0.5">Completaste tus 5/5 boletas gratis de hoy</p>
                 <p>
-                  Guardá o compartí este comprobante antes de salir. Al tocar <strong>Finalizar</strong>, la cuenta quedará bloqueada hasta mañana a las 00:00 hs.
+                  Guardá o compartí este comprobante. Hasta mañana a las 00:00 hs tendrás acceso parcial solo a <strong>Jugadas, Extractos, Aciertos y Comisiones</strong>.
                 </p>
               </div>
             )}
@@ -1489,6 +1489,7 @@ export default function PlaceBetPage() {
                   clearCart();
                   if (reachedLimit) {
                     await fetchUser();
+                    navigate('/dashboard', { replace: true });
                     return;
                   }
                   if (isTucumanDirect) {
@@ -1505,7 +1506,7 @@ export default function PlaceBetPage() {
                     : 'bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 text-gray-200'
                 }`}
               >
-                {justReachedFreeLimit ? 'Finalizar' : 'Nueva Apuesta'}
+                {justReachedFreeLimit ? 'Ir a Jugadas' : 'Nueva Apuesta'}
               </button>
             </div>
           </div>

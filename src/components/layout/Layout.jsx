@@ -448,7 +448,7 @@ export default function Layout() {
               </div>
               {isFreePartial ? (
                 <span className="text-amber-200 font-medium">
-                  · Límite diario alcanzado. Hasta las <strong>00:00 hs</strong> solo podés usar <strong>Jugadas, Extractos, Aciertos y Comisiones</strong>.
+                  · Límite diario alcanzado. Hasta las <strong>00:00 hs</strong>
                 </span>
               ) : (
                 <span className={freeQuota.remaining <= 1 ? 'text-amber-300 font-semibold' : 'text-gray-300'}>

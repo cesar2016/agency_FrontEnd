@@ -796,9 +796,16 @@ export default function PlaceBetPage() {
               <span>Cargando horarios de Tucumán...</span>
             </div>
           ) : !tucLottery || tucumanItems.length === 0 ? (
-            <p className="text-center text-xs text-gray-400 py-3">
-              Tucumán no tiene sorteos activos hoy.
-            </p>
+            <div className="text-center py-3 space-y-1.5">
+              {now.toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }) === '2026-12-24' && (
+                <p className="text-xs font-semibold text-amber-300">
+                  Cronograma especial de Navidad (Jueves 24/12)
+                </p>
+              )}
+              <p className="text-xs text-gray-400">
+                Tucumán no tiene sorteos activos hoy.
+              </p>
+            </div>
           ) : (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

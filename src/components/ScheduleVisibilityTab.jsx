@@ -76,7 +76,12 @@ export default function ScheduleVisibilityTab({ onChanged }) {
         api.get('/user/schedule-preferences').catch(() => ({ data: { data: { hidden_schedule_ids: [] } } })),
         loadTucScheme(),
       ]);
-      setSections(Array.isArray(schedData?.sections) ? schedData.sections : []);
+      const loadedSections = Array.isArray(schedData?.sections) ? schedData.sections : [];
+      setSections(loadedSections);
+      const specialSec = loadedSections.find((s) => /^\d{4}-\d{2}-\d{2}$/.test(s.scope));
+      if (specialSec) {
+        setScope((prev) => (prev === 'daily' ? specialSec.scope : prev));
+      }
       const savedHidden = prefData?.data?.hidden_schedule_ids || [];
       const savedScheme = prefData?.data?.tucuman_scheme || 'alternativo';
       setHiddenScheduleIds(savedHidden);
@@ -134,6 +139,13 @@ export default function ScheduleVisibilityTab({ onChanged }) {
   const hiddenSet = useMemo(() => {
     return new Set(hiddenScheduleIds.map(Number));
   }, [hiddenScheduleIds]);
+
+  const scopeOptions = useMemo(() => {
+    const specials = sections
+      .filter((sec) => /^\d{4}-\d{2}-\d{2}$/.test(sec.scope))
+      .map((sec) => ({ id: sec.scope, label: sec.label || `Especial ${sec.scope}` }));
+    return [...specials, ...SCOPES];
+  }, [sections]);
 
   const currentLotteries = useMemo(() => {
     return sections.find((sec) => sec.scope === scope)?.lotteries || [];
@@ -443,8 +455,8 @@ export default function ScheduleVisibilityTab({ onChanged }) {
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex bg-gray-800/80 border border-indigo-500/20 rounded-xl p-1 gap-1">
-          {SCOPES.map((sc) => (
+        <div className="flex flex-wrap bg-gray-800/80 border border-indigo-500/20 rounded-xl p-1 gap-1">
+          {scopeOptions.map((sc) => (
             <button
               key={sc.id}
               type="button"

@@ -266,6 +266,9 @@ export default function HorariosPage() {
         <div className="flex flex-wrap items-center gap-2">
           {[
             { k: 'all', label: 'Todos' },
+            ...sections
+              .filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s.scope))
+              .map((s) => ({ k: s.scope, label: s.label || `Especial ${s.scope}` })),
             { k: 'daily', label: 'Lun–Vie' },
             { k: 'saturday', label: 'Sábado' },
             { k: 'sunday', label: 'Domingo' },
@@ -312,6 +315,7 @@ export default function HorariosPage() {
               })
               .sort((a, b) => lotteryRank(a.initials) - lotteryRank(b.initials));
             if (filtered.length === 0 && search) return null;
+            const isSpecialScope = /^\d{4}-\d{2}-\d{2}$/.test(section.scope);
             return (
               <div
                 key={section.scope}
@@ -322,8 +326,16 @@ export default function HorariosPage() {
                     <span className="text-sm font-semibold text-white uppercase tracking-wide">
                       {section.label}
                     </span>
-                    <span className="text-[10px] text-indigo-300 bg-indigo-500/15 px-1.5 py-0.5 rounded-full">
-                      {section.scope === 'sunday'
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                        isSpecialScope
+                          ? 'text-amber-300 bg-amber-500/15'
+                          : 'text-indigo-300 bg-indigo-500/15'
+                      }`}
+                    >
+                      {isSpecialScope
+                        ? 'Solo hoy (Especial)'
+                        : section.scope === 'sunday'
                         ? 'Solo domingo'
                         : section.scope === 'saturday'
                         ? 'Solo sábado'

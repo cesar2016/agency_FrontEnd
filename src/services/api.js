@@ -12,7 +12,7 @@ const api = axios.create({
 // que no cambian al navegar entre secciones (loterias, horarios, draws).
 // Reduce el delay perceptivo en produccion (la BD remota tarda ~0.8s por query).
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutos
-const GET_CACHE_KEY = 'api_get_cache_v13';
+const GET_CACHE_KEY = 'api_get_cache_v14';
 
 function readCache() {
   try {

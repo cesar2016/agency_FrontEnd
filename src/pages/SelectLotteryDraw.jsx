@@ -36,10 +36,15 @@ function effectiveSchedule(schedules, drawId) {
   );
 }
 
-function todayLabel() {  const dias = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+function todayLabel() {
+  const dias = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
   const meses = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
   const d = new Date();
   return `${dias[d.getDay()]} ${d.getDate()}/${meses[d.getMonth()]}/${d.getFullYear()}`;
+}
+
+function getArgentinaDateStr(date = new Date()) {
+  return date.toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
 }
 
 const LOTTERY_ORDER = [
@@ -364,6 +369,41 @@ export default function SelectLotteryDraw() {
         />
       ) : (
         <>
+      {getArgentinaDateStr(now) === '2026-12-24' && (
+        <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl px-4 py-3.5 space-y-2.5">
+          <div className="flex items-start gap-2.5">
+            <FiAlertTriangle className="text-amber-400 shrink-0 mt-0.5" size={18} />
+            <div className="space-y-0.5">
+              <h3 className="text-sm font-bold text-amber-300">
+                Cronograma especial de Navidad — Jueves 24/12
+              </h3>
+              <p className="text-xs text-gray-300 leading-relaxed">
+                Hoy Nochebuena no se trabaja con los cinco turnos habituales. Solo rigen estos 3 turnos con horario especial:
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-1.5 text-xs pl-7">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 bg-gray-900/50 border border-amber-500/15 rounded-lg px-2.5 py-1.5">
+              <span className="font-mono font-bold text-amber-300">10:15 hs</span>
+              <span className="font-semibold text-white">La Previa</span>
+              <span className="text-gray-400">· NAC, PBA, SF, ER y CBA</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 bg-gray-900/50 border border-amber-500/15 rounded-lg px-2.5 py-1.5">
+              <span className="font-mono font-bold text-amber-300">13:00 hs</span>
+              <span className="font-semibold text-white">Primera (El Primero)</span>
+              <span className="text-gray-400">· NAC, PBA, SF, ER y CBA</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 bg-gray-900/50 border border-amber-500/15 rounded-lg px-2.5 py-1.5">
+              <span className="font-mono font-bold text-amber-300">15:00 hs</span>
+              <span className="font-semibold text-white">Nocturna</span>
+              <span className="text-gray-400">· NAC, PBA, SF, URU, ER y CBA</span>
+            </div>
+          </div>
+          <p className="text-[11px] text-amber-200/75 pl-7">
+            Solo aplica para hoy jueves 24/12. A partir de mañana vuelve el tablero habitual.
+          </p>
+        </div>
+      )}
 
       {drawsGrouped
         .slice()

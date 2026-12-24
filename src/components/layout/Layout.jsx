@@ -463,9 +463,9 @@ export default function Layout() {
                 <button
                   type="button"
                   onClick={handleOpenSupportChat}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-2.5 py-1 text-[11px] transition cursor-pointer"
+                  className="btn-upgrade-plan inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-500 via-purple-500 to-fuchsia-500 hover:from-indigo-400 hover:via-purple-400 hover:to-fuchsia-400 border border-indigo-200/40 text-white font-bold px-3 py-1 text-[11px] tracking-wide transition cursor-pointer active:scale-95"
                 >
-                  <FiMessageCircle size={13} /> Pasar a plan Pago
+                  <FiMessageCircle size={13} className="shrink-0" /> Pasar a plan Pago
                 </button>
               ) : (
                 <span className="text-[11px] text-gray-400">
